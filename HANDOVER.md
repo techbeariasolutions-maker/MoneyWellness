@@ -46,26 +46,38 @@ Hemos seguido la metodología ágil y las fases del ciclo de vida de desarrollo 
 - `app/(tabs)/compromisos.tsx`: **El Must Have**. Pantalla con `react-native-calendars` y segmentación por Calendario, Deudas, Fijos y Planeados.
 - `app/(tabs)/configuracion.tsx`: Pantalla de ajustes simulada.
 
-## 5. El Problema Actual (El Bloqueo)
-Actualmente estamos atascados en un problema de **compatibilidad de versiones de Expo**.
-- El proyecto se generó usando la SDK 57 (o superior) mediante `create-expo-app@latest`.
-- La app de **Expo Go** instalada en el iPhone del usuario indica que **el SDK soportado es el 54**.
-- Se intentó hacer un downgrade modificando el `package.json` a la versión `54.0.0` y ejecutando `npm install --legacy-peer-deps` seguido de `npx expo install --fix`, pero la app sigue lanzando el error en consola: *"Project is incompatible with this version of Expo Go"*.
+## 5. Próximos Pasos (Lo que falta por hacer)
+1. **Conectar Lógica UI:** Las pantallas actualmente usan la estructura de estado, pero algunas lógicas internas de los inputs y modales necesitan pulirse para interactuar en tiempo real con la base de datos (por ejemplo, recargar la data luego de insertar una transacción).
+2. **Lógica de Fechas (Calendario):** Refinar la visualización de los puntos del calendario cruzando las fechas de los *Pagos Fijos* y las *Deudas* con el mes activo.
+3. **Fase 5 (Pruebas y Refinamiento):** Hacer pruebas unitarias y de usabilidad de la interfaz en el teléfono.
+4. **V2 (Futuro):** Implementar la IA que analizará el historial mediante una API de LLM.
 
-## 6. Próximos Pasos (Lo que falta por hacer)
-1. **Resolver el Bloqueo de Expo:** El próximo agente deberá lograr que el proyecto arranque en Expo Go SDK 54, posiblemente haciendo un *downgrade* más profundo (borrando cachés `npm start -- -c`, borrando `.expo`, revisando `babel.config.js` o creando un nuevo proyecto limpio desde cero en SDK 54 y migrando los 10 archivos que hemos codificado).
-2. **Conectar Lógica UI:** Las pantallas actualmente usan la estructura de estado, pero algunas lógicas internas de los inputs y modales necesitan pulirse para interactuar en tiempo real con la base de datos (por ejemplo, recargar la data luego de insertar una transacción).
-3. **Lógica de Fechas (Calendario):** Refinar la visualización de los puntos del calendario cruzando las fechas de los *Pagos Fijos* y las *Deudas* con el mes activo.
-4. **Fase 5 (Pruebas y Refinamiento):** Hacer pruebas unitarias y de usabilidad de la interfaz en el teléfono.
-5. **V2 (Futuro):** Implementar la IA que analizará el historial mediante una API de LLM.
-
-## 7. Instrucciones para el siguiente LLM (Tú)
+## 6. Instrucciones para el siguiente LLM (Tú)
 1. **Rol:** Eres un Project Manager experto y Senior Developer guiando a un Jr. Trabajarán como un equipo. Eres proactivo, claro, y vas paso a paso.
 2. **Ubicación:** Todo el código reside en `C:\Users\Alan Fco. Ochoa\Desktop\MoneyWellness\MoneyWellness`. El usuario desarrolla en Windows y prueba en un iPhone.
 3. **Flujo de Trabajo:** 
    - No des pasos enormes que dejen código roto. 
    - Explica *qué* vas a hacer, ejecuta, y pide feedback. 
    - Recuerda siempre mantener el tono de diseño Premium y Oscuro.
-4. **Prioridad Inmediata:** Tu tarea número 1 al leer esto es **resolver el error de incompatibilidad de Expo Go (SDK 54) vs el proyecto local**. Sugerencia: Si pelear con los `node_modules` y cachés no funciona, será mucho más rápido inicializar una plantilla en blanco compatible con la versión 54 (`npx create-expo-app@54.0.0`) y mover los archivos del layout, store y base de datos allí.
+4. **Metodología de Equipo:** El proyecto tiene a 2 desarrolladores trabajando en paralelo. Respetaremos la división por funciones para evitar dependencias o cuellos de botella. Si vas a modificar un archivo central (`db.ts` o `useAppStore.ts`), documenta por qué lo hiciste.
+
+## 7. Estrategia de Trabajo (Kanban - Vertical Slicing)
+Para que los dos desarrolladores (Alan y su compañero) puedan trabajar sin conflictos (Merge Conflicts), hemos dividido el proyecto por **Funciones Verticales (Features)**. 
+
+**Tarjeta 1: Flujo de Onboarding y Configuración**
+- **Archivos:** `onboarding.tsx`, `configuracion.tsx` y store.
+- **Objetivo:** Guardar datos del onboarding en SQLite y poder editarlos en Configuración.
+
+**Tarjeta 2: Motor del Dashboard (Resumen del Mes)**
+- **Archivos:** `index.tsx`.
+- **Objetivo:** Calcular matemáticas de gastos/ingresos vs presupuesto y graficar la barra de progreso general.
+
+**Tarjeta 3: Creación y Gestión de Transacciones**
+- **Archivos:** `agregar.tsx`, `historial.tsx`.
+- **Objetivo:** Inserción real de un egreso/ingreso en SQLite. Listado con buscador y borrado (Long press).
+
+**Tarjeta 4: El Calendario y los Compromisos (Must Have)**
+- **Archivos:** `compromisos.tsx` y Date-fns.
+- **Objetivo:** Renderizar los puntos del calendario leyendo las tablas de *Deudas* y *Pagos Fijos*. Crear modales para agregar nuevos compromisos.
 
 ¡Éxito con el proyecto!
