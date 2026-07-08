@@ -1,0 +1,254 @@
+// ============================================================
+// MoneyWellness — Compromisos (Tab 4)
+// Calendario global y gestión de deudas, pagos fijos y planes
+// ============================================================
+
+import { useState } from 'react';
+import {
+  View, Text, ScrollView, StyleSheet, TouchableOpacity,
+  SafeAreaView, Dimensions
+} from 'react-native';
+import { Calendar, LocaleConfig } from 'react-native-calendars';
+import { format } from 'date-fns';
+import { es } from 'date-fns/locale';
+import { Ionicons } from '@expo/vector-icons';
+import { useAppStore } from '../../store/useAppStore';
+import { Colors, Typography, Spacing, Radius, Shadows } from '../../constants/Theme';
+
+// Configuración de idioma para el calendario
+LocaleConfig.locales['es'] = {
+  monthNames: ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'],
+  monthNamesShort: ['Ene.', 'Feb.', 'Mar', 'Abr', 'May', 'Jun', 'Jul.', 'Ago', 'Sept.', 'Oct.', 'Nov.', 'Dic.'],
+  dayNames: ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'],
+  dayNamesShort: ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'],
+  today: 'Hoy'
+};
+LocaleConfig.defaultLocale = 'es';
+
+const formatMonto = (monto: number) =>
+  new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 0 }).format(monto);
+
+type TabCompromiso = 'calendario' | 'deudas' | 'fijos' | 'planeados';
+
+export default function CompromisosScreen() {
+  const [tabActual, setTabActual] = useState<TabCompromiso>('calendario');
+  const [fechaSeleccionada, setFechaSeleccionada] = useState(format(new Date(), 'yyyy-MM-dd'));
+
+  const { eventosCalendario, deudas, pagosFijos, gastosPlaneados } = useAppStore();
+
+  // ─── Preparar marcas del calendario ───────────────────────
+  const markedDates: any = {};
+  eventosCalendario.forEach(ev => {
+    if (!ev.fecha) return;
+    if (!markedDates[ev.fecha]) {
+      markedDates[ev.fecha] = { dots: [] };
+    }
+    // Agregar un puntito con el color del evento
+    markedDates[ev.fecha].dots.push({ key: ev.id.toString(), color: ev.color });
+  });
+
+  // Marcar el día seleccionado
+  if (!markedDates[fechaSeleccionada]) {
+    markedDates[fechaSeleccionada] = { selected: true, selectedColor: Colors.surfaceSecondary };
+  } else {
+    markedDates[fechaSeleccionada].selected = true;
+    markedDates[fechaSeleccionada].selectedColor = Colors.surfaceSecondary;
+  }
+
+  // ─── Eventos del día seleccionado ─────────────────────────
+  const eventosDelDia = eventosCalendario.filter(e => e.fecha === fechaSeleccionada);
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <Text style={styles.titulo}>Compromisos</Text>
+      </View>
+
+      {/* Segmented Control */}
+      <View style={styles.segmentedControl}>
+        {(['calendario', 'deudas', 'fijos', 'planeados'] as TabCompromiso[]).map(tab => (
+          <TouchableOpacity
+            key={tab}
+            style={[styles.segmentBtn, tabActual === tab && styles.segmentBtnActivo]}
+            onPress={() => setTabActual(tab)}
+          >
+            <Text style={[styles.segmentTxt, tabActual === tab && styles.segmentTxtActivo]}>
+              {tab.charAt(0).toUpperCase() + tab.slice(1)}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+        
+        {/* ── VISTA: CALENDARIO ── */}
+        {tabActual === 'calendario' && (
+          <View>
+            <View style={styles.calendarioContainer}>
+              <Calendar
+                current={fechaSeleccionada}
+                onDayPress={(day: any) => setFechaSeleccionada(day.dateString)}
+                markingType={'multi-dot'}
+                markedDates={markedDates}
+                theme={{
+                  backgroundColor: Colors.surface,
+                  calendarBackground: Colors.surface,
+                  textSectionTitleColor: Colors.textSecondary,
+                  selectedDayBackgroundColor: Colors.surfaceSecondary,
+                  selectedDayTextColor: Colors.textPrimary,
+                  todayTextColor: Colors.accent,
+                  dayTextColor: Colors.textPrimary,
+                  textDisabledColor: Colors.textDisabled,
+                  dotColor: Colors.accent,
+                  selectedDotColor: Colors.accent,
+                  arrowColor: Colors.textPrimary,
+                  monthTextColor: Colors.textPrimary,
+                  textDayFontWeight: '400',
+                  textMonthFontWeight: 'bold',
+                  textDayHeaderFontWeight: '500',
+                }}
+              />
+            </View>
+
+            <Text style={styles.eventosTitulo}>
+              {format(new Date(fechaSeleccionada + 'T12:00:00'), "EEEE, d 'de' MMMM", { locale: es })}
+            </Text>
+
+            {eventosDelDia.length > 0 ? (
+              eventosDelDia.map(ev => (
+                <View key={`${ev.tipo}-${ev.id}`} style={styles.eventoCard}>
+                  <View style={[styles.eventoIndicador, { backgroundColor: ev.color }]} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.eventoNombre}>{ev.nombre}</Text>
+                    <Text style={styles.eventoTipo}>
+                      {ev.tipo === 'pago_fijo' ? 'Pago Fijo' : ev.tipo === 'deuda' ? 'Deuda' : 'Gasto Planeado'}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text style={styles.eventoMonto}>{formatMonto(ev.monto)}</Text>
+                    {ev.pagado ? (
+                      <Text style={[styles.eventoEstado, { color: Colors.income }]}>Pagado</Text>
+                    ) : (
+                      <Text style={[styles.eventoEstado, { color: Colors.textSecondary }]}>Pendiente</Text>
+                    )}
+                  </View>
+                </View>
+              ))
+            ) : (
+              <View style={styles.emptyState}>
+                <Ionicons name="calendar-clear-outline" size={32} color={Colors.textTertiary} />
+                <Text style={styles.emptyStateText}>Nada programado para este día</Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* ── VISTA: DEUDAS ── */}
+        {tabActual === 'deudas' && (
+          <View>
+             {deudas.length > 0 ? deudas.map(d => (
+                <View key={d.id} style={styles.tarjeta}>
+                  <Text style={styles.tarjetaTitulo}>{d.acreedor}</Text>
+                  <Text style={styles.tarjetaMonto}>Restante: {formatMonto(d.saldo_pendiente)}</Text>
+                  <View style={styles.barraProgresoFondo}>
+                    <View style={[styles.barraProgreso, { width: `${d.porcentaje_pagado}%` as any, backgroundColor: d.color }]} />
+                  </View>
+                  <Text style={styles.tarjetaDesc}>{d.porcentaje_pagado}% pagado de {formatMonto(d.monto_total)}</Text>
+                </View>
+             )) : (
+               <Text style={styles.emptyTxt}>No tienes deudas registradas.</Text>
+             )}
+          </View>
+        )}
+
+        {/* ── VISTA: PAGOS FIJOS ── */}
+        {tabActual === 'fijos' && (
+          <View>
+             {pagosFijos.length > 0 ? pagosFijos.map(p => (
+                <View key={p.id} style={styles.tarjeta}>
+                  <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
+                    <Text style={styles.tarjetaTitulo}>{p.nombre}</Text>
+                    <Text style={styles.tarjetaMonto}>{formatMonto(p.monto)}</Text>
+                  </View>
+                  <Text style={styles.tarjetaDesc}>Día {p.dia_del_mes} de cada mes</Text>
+                  {p.pagado_este_mes ? (
+                    <Text style={[styles.tarjetaDesc, { color: Colors.income, marginTop: 4 }]}>✓ Pagado este mes</Text>
+                  ) : (
+                    <Text style={[styles.tarjetaDesc, { color: Colors.expense, marginTop: 4 }]}>! Pendiente</Text>
+                  )}
+                </View>
+             )) : (
+               <Text style={styles.emptyTxt}>No tienes pagos fijos registrados.</Text>
+             )}
+          </View>
+        )}
+
+        {/* ── VISTA: PLANEADOS ── */}
+        {tabActual === 'planeados' && (
+          <View>
+             {gastosPlaneados.length > 0 ? gastosPlaneados.map(g => (
+                <View key={g.id} style={styles.tarjeta}>
+                  <Text style={styles.tarjetaTitulo}>{g.nombre}</Text>
+                  <Text style={styles.tarjetaMonto}>Meta: {formatMonto(g.monto_objetivo)}</Text>
+                  <View style={styles.barraProgresoFondo}>
+                    <View style={[styles.barraProgreso, { width: `${g.porcentaje_avance}%` as any, backgroundColor: g.color }]} />
+                  </View>
+                  <Text style={styles.tarjetaDesc}>{g.porcentaje_avance}% ahorrado ({formatMonto(g.monto_ahorrado)})</Text>
+                </View>
+             )) : (
+               <Text style={styles.emptyTxt}>No tienes gastos planeados registrados.</Text>
+             )}
+          </View>
+        )}
+
+        <View style={{ height: 100 }} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
+  titulo: { ...Typography.largeTitle, color: Colors.textPrimary },
+  
+  segmentedControl: {
+    flexDirection: 'row', backgroundColor: Colors.surface,
+    marginHorizontal: Spacing.md, borderRadius: Radius.md, padding: 4, marginBottom: Spacing.md
+  },
+  segmentBtn: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: Radius.sm },
+  segmentBtnActivo: { backgroundColor: Colors.surfaceTertiary },
+  segmentTxt: { ...Typography.caption, color: Colors.textSecondary },
+  segmentTxtActivo: { color: Colors.textPrimary, fontWeight: '600' },
+
+  content: { paddingHorizontal: Spacing.md },
+
+  calendarioContainer: {
+    backgroundColor: Colors.surface, borderRadius: Radius.lg,
+    overflow: 'hidden', paddingBottom: Spacing.sm, marginBottom: Spacing.lg
+  },
+
+  eventosTitulo: { ...Typography.headline, color: Colors.textPrimary, marginBottom: Spacing.sm, textTransform: 'capitalize' },
+  eventoCard: {
+    flexDirection: 'row', backgroundColor: Colors.surface, borderRadius: Radius.md,
+    padding: Spacing.md, marginBottom: Spacing.sm, alignItems: 'center'
+  },
+  eventoIndicador: { width: 4, height: '100%', borderRadius: 2, marginRight: Spacing.md },
+  eventoNombre: { ...Typography.callout, color: Colors.textPrimary },
+  eventoTipo: { ...Typography.footnote, color: Colors.textSecondary },
+  eventoMonto: { ...Typography.callout, fontWeight: '700', color: Colors.textPrimary },
+  eventoEstado: { ...Typography.caption, marginTop: 4 },
+
+  emptyState: { alignItems: 'center', paddingVertical: Spacing.xl },
+  emptyStateText: { ...Typography.callout, color: Colors.textTertiary, marginTop: Spacing.sm },
+
+  tarjeta: {
+    backgroundColor: Colors.surface, borderRadius: Radius.md, padding: Spacing.md, marginBottom: Spacing.sm
+  },
+  tarjetaTitulo: { ...Typography.headline, color: Colors.textPrimary, marginBottom: 4 },
+  tarjetaMonto: { ...Typography.subhead, color: Colors.textPrimary, fontWeight: '600' },
+  tarjetaDesc: { ...Typography.footnote, color: Colors.textSecondary, marginTop: 4 },
+  barraProgresoFondo: { height: 6, backgroundColor: Colors.surfaceTertiary, borderRadius: 3, marginTop: Spacing.sm },
+  barraProgreso: { height: '100%', borderRadius: 3 },
+  emptyTxt: { ...Typography.body, color: Colors.textTertiary, textAlign: 'center', marginTop: Spacing.xl },
+});

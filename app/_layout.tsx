@@ -1,56 +1,59 @@
-import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+// ============================================================
+// MoneyWellness — Root Layout
+// Inicializa la DB, configura el tema y gestiona el onboarding
+// ============================================================
+
+import { useEffect, useState } from 'react';
+import { Stack } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { View, ActivityIndicator } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
-import 'react-native-reanimated';
+import { initializeDatabase } from '../database/db';
+import { useAppStore } from '../store/useAppStore';
+import { Colors } from '../constants/Theme';
 
-import { useColorScheme } from '@/components/useColorScheme';
-
-export {
-  // Catch any errors thrown by the Layout component.
-  ErrorBoundary,
-} from 'expo-router';
-
-export const unstable_settings = {
-  // Ensure that reloading on `/modal` keeps a back button present.
-  initialRouteName: '(tabs)',
-};
-
-// Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const [loaded, error] = useFonts({
-    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
-  });
-
-  // Expo Router uses Error Boundaries to catch errors in the navigation tree.
-  useEffect(() => {
-    if (error) throw error;
-  }, [error]);
+  const [dbReady, setDbReady] = useState(false);
+  const { cargarTodo, usuario } = useAppStore();
 
   useEffect(() => {
-    if (loaded) {
-      SplashScreen.hideAsync();
-    }
-  }, [loaded]);
+    const init = async () => {
+      try {
+        await initializeDatabase();
+        await cargarTodo();
+      } catch (e) {
+        console.error('Error inicializando la app:', e);
+      } finally {
+        setDbReady(true);
+        await SplashScreen.hideAsync();
+      }
+    };
+    init();
+  }, []);
 
-  if (!loaded) {
-    return null;
+  if (!dbReady) {
+    return (
+      <View style={{ flex: 1, backgroundColor: Colors.background, justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator color={Colors.accent} size="large" />
+      </View>
+    );
   }
 
-  return <RootLayoutNav />;
-}
-
-function RootLayoutNav() {
-  const colorScheme = useColorScheme();
+  const onboardingCompleto = usuario?.onboarding_completado === 1;
 
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+    <>
+      <StatusBar style="light" backgroundColor={Colors.background} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Colors.background } }}>
+        {!onboardingCompleto ? (
+          <Stack.Screen name="onboarding" options={{ animation: 'fade' }} />
+        ) : (
+          <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+        )}
+        <Stack.Screen name="+not-found" />
       </Stack>
-    </ThemeProvider>
+    </>
   );
 }
