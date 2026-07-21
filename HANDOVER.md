@@ -50,7 +50,11 @@ Hemos seguido la metodología ágil y las fases del ciclo de vida de desarrollo 
 1. **Conectar Lógica UI:** Las pantallas actualmente usan la estructura de estado, pero algunas lógicas internas de los inputs y modales necesitan pulirse para interactuar en tiempo real con la base de datos (por ejemplo, recargar la data luego de insertar una transacción).
 2. **Lógica de Fechas (Calendario):** Refinar la visualización de los puntos del calendario cruzando las fechas de los *Pagos Fijos* y las *Deudas* con el mes activo.
 3. **Fase 5 (Pruebas y Refinamiento):** Hacer pruebas unitarias y de usabilidad de la interfaz en el teléfono.
-4. **V2 (Futuro):** Implementar la IA que analizará el historial mediante una API de LLM.
+4. **V2 / Backlog (Futuro):** 
+   - **Asistente de IA (Chatbot):** Implementar un agente inteligente usando una API de LLM que lea el historial de transacciones local y dé consejos financieros personalizados.
+   - **Exportación de Datos:** Habilitar el botón de la configuración para exportar el historial a CSV o PDF.
+   - **Notificaciones Locales:** Usar Expo Notifications para lanzar alertas push cuando la fecha de un "Pago Fijo" o "Deuda" se acerque.
+   - **Automatización Bancaria (V3):** Investigar APIs open-banking para automatizar la inserción de gastos (actualmente es manual por falta de tiempo).
 
 ## 6. Instrucciones para el siguiente LLM (Tú)
 1. **Rol:** Eres un Project Manager experto y Senior Developer guiando a un Jr. Trabajarán como un equipo. Eres proactivo, claro, y vas paso a paso.
