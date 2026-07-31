@@ -6,7 +6,7 @@
 import { useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  SafeAreaView
+  SafeAreaView, Alert
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { Calendar, LocaleConfig, DateData } from 'react-native-calendars';
@@ -15,6 +15,7 @@ import { es } from 'date-fns/locale';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppStore } from '../../store/useAppStore';
 import { Colors, Typography, Spacing, Radius } from '../../constants/Theme';
+import { ModalDeuda } from '../../components/compromisos/ModalDeuda';
 
 // Configuración de idioma para el calendario
 LocaleConfig.locales['es'] = {
@@ -30,6 +31,7 @@ const formatMonto = (monto: number) =>
   new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 0 }).format(monto);
 
 type TabCompromiso = 'calendario' | 'deudas' | 'fijos' | 'planeados';
+type TipoModal = 'deuda' | 'pagoFijo' | 'gastoPlaneado' | null;
 
 export default function CompromisosScreen() {
   const [tabActual, setTabActual] = useState<TabCompromiso>('calendario');
@@ -41,6 +43,8 @@ export default function CompromisosScreen() {
     const hoy = new Date();
     return { mes: hoy.getMonth() + 1, anio: hoy.getFullYear() };
   });
+
+  const [modalActivo, setModalActivo] = useState<TipoModal>(null);
 
   const {
     eventosCalendario, deudas, pagosFijos, gastosPlaneados,
@@ -56,6 +60,21 @@ export default function CompromisosScreen() {
       cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
     }, [mesVisible.mes, mesVisible.anio, cargarEventosCalendario])
   );
+
+  // El botón + es contextual: crea lo que corresponde a la sub-vista activa.
+  // En Calendario no hay contexto, así que pregunta.
+  const abrirCreacion = () => {
+    if (tabActual === 'deudas') return setModalActivo('deuda');
+    if (tabActual === 'fijos') return setModalActivo('pagoFijo');
+    if (tabActual === 'planeados') return setModalActivo('gastoPlaneado');
+
+    Alert.alert('Nuevo compromiso', '¿Qué quieres agregar?', [
+      { text: 'Deuda', onPress: () => setModalActivo('deuda') },
+      { text: 'Pago fijo', onPress: () => setModalActivo('pagoFijo') },
+      { text: 'Gasto planeado', onPress: () => setModalActivo('gastoPlaneado') },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  };
 
   // ─── Preparar marcas del calendario ───────────────────────
   const markedDates: any = {};
@@ -83,6 +102,9 @@ export default function CompromisosScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.titulo}>Compromisos</Text>
+        <TouchableOpacity style={styles.btnAgregar} onPress={abrirCreacion} activeOpacity={0.8}>
+          <Ionicons name="add" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
       </View>
 
       {/* Segmented Control */}
@@ -229,13 +251,22 @@ export default function CompromisosScreen() {
 
         <View style={{ height: 100 }} />
       </ScrollView>
+
+      <ModalDeuda visible={modalActivo === 'deuda'} onCerrar={() => setModalActivo(null)} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  header: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+  },
+  btnAgregar: {
+    width: 36, height: 36, borderRadius: Radius.full,
+    backgroundColor: Colors.accent, justifyContent: 'center', alignItems: 'center',
+  },
   titulo: { ...Typography.largeTitle, color: Colors.textPrimary },
   
   segmentedControl: {
