@@ -26,20 +26,34 @@ export function useGuardadoModal(onCerrar: () => void) {
       // El store no borra `error` por su cuenta: un fallo previo de otra
       // acción impediría cerrar este modal aunque el guardado sí funcione.
       useAppStore.getState().limpiarError();
-
       await accion();
-
-      const errorDelStore = useAppStore.getState().error;
-      if (errorDelStore) {
-        setError(errorDelStore);
-        return false;
-      }
-
-      onCerrar();
-      return true;
+    } catch (e) {
+      // Las acciones del store atrapan sus propios errores, pero este hook
+      // recibe un callback arbitrario. Sin este catch, una excepción se
+      // escaparía como promesa rechazada y el usuario vería un modal mudo:
+      // sin mensaje, sin cierre y sin pista de qué pasó.
+      console.error('useGuardadoModal', e);
+      setError('No se pudo guardar. Intenta de nuevo.');
+      return false;
     } finally {
       setGuardando(false);
     }
+
+    // LIMITACIÓN CONOCIDA: el store expone un único campo `error` compartido
+    // por sus ~20 acciones. Si otra fallara durante el `await` de arriba, este
+    // guardado se reportaría como fallido aunque sí haya persistido. Corregirlo
+    // de raíz exige que cada acción devuelva su propio resultado, lo que
+    // cambiaría ~6 firmas de un archivo compartido con la Tarjeta 2 — fuera del
+    // alcance de la Tarjeta 4. Con el modal bloqueando la pantalla, la ventana
+    // de carrera es estrecha. Decidido con Diego el 2026-07-30.
+    const errorDelStore = useAppStore.getState().error;
+    if (errorDelStore) {
+      setError(errorDelStore);
+      return false;
+    }
+
+    onCerrar();
+    return true;
   };
 
   return { guardando, error, setError, guardar };

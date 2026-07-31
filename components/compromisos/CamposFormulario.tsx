@@ -178,7 +178,8 @@ const styles = StyleSheet.create({
   chipTexto: { ...Typography.subhead, color: Colors.textSecondary },
 
   filaColores: { flexDirection: 'row', gap: Spacing.sm },
-  puntoColor: { width: 36, height: 36, borderRadius: Radius.full, borderWidth: 2, borderColor: 'transparent' },
+  // 44×44 es el mínimo táctil que marca la guía de interfaz de Apple.
+  puntoColor: { width: 44, height: 44, borderRadius: Radius.full, borderWidth: 2, borderColor: 'transparent' },
   puntoColorActivo: { borderColor: Colors.textPrimary },
 
   celdaIcono: {
