@@ -22,7 +22,7 @@
 - **Rama:** `feature/calendario-compromisos`. Un commit por tarea.
 - **date-fns 4.4.0** ya está instalado; no agregar otra librería de fechas.
 - **Sin dependencias nuevas de producción.** Todo lo que se instala en este plan va a `devDependencies`. Única excepción, justificada en la Tarea 1: declarar `@expo/vector-icons`, que el código de producción ya importa en 7 archivos pero que nadie había puesto en `package.json`.
-- **Línea base de `npx tsc --noEmit`: 4 errores en `components/Themed.tsx`.** Son *boilerplate* de la plantilla de Expo, ajenos a esta tarjeta y anteriores a esta rama. Cuando un paso pide verificar con `tsc`, el criterio es **no introducir errores nuevos por encima de esos 4**, no llegar a cero. Comando útil para comprobarlo:
+- **Línea base de `npx tsc --noEmit`: 0 errores**, a partir de la Tarea 1. El repositorio arrancaba con 41 errores; la Tarea 1 los dejó todos en cero (ver su Paso 10 y la nota de alcance que lo acompaña). A partir de ahí el criterio de cualquier paso que verifique con `tsc` es literal: **cero errores**. Comando:
   ```powershell
   npx tsc --noEmit 2>&1 | Select-String "error TS" | Measure-Object
   ```
@@ -350,7 +350,11 @@ Verifica que el conteo de errores bajó a los 4 de la línea base:
 npx tsc --noEmit 2>&1 | Select-String "error TS"
 ```
 
-Esperado: exactamente 4 errores, todos en `components/Themed.tsx` (*boilerplate* de la plantilla de Expo, ajeno a esta tarjeta). Cualquier otro error es tuyo y hay que arreglarlo.
+Esperado: cero errores.
+
+> **Nota de alcance — un archivo fuera de la tarjeta.** Los 4 errores restantes de `components/Themed.tsx` resultaron ser síntoma, no causa: `components/useColorScheme.ts` comparaba contra `'unspecified'`, un valor que no existe en el tipo `ColorSchemeName` de React Native (`'light' | 'dark' | null | undefined`), y devolvía `null`/`undefined`, que `Themed.tsx` luego usaba como índice. La corrección es una línea —`return coreScheme ?? 'light'`— y elimina los 4 errores de raíz.
+>
+> Es *boilerplate* de la plantilla de Expo, ajeno a la Tarjeta 4, y `Themed.tsx` sí se usa en producción (`app/+not-found.tsx`, `app/modal.tsx`, `app/(tabs)/two.tsx`). Antes del cambio esas pantallas indexaban la paleta con `null`; ahora caen a `'light'`. Es estrictamente una corrección de un bug latente, pero **queda registrada como trabajo fuera del alcance de la tarjeta**, no como parte del calendario y los compromisos.
 
 - [ ] **Paso 11: Verificar que la app sigue empaquetando**
 
@@ -1092,7 +1096,7 @@ En [app/(tabs)/compromisos.tsx:88-92](../../../app/(tabs)/compromisos.tsx#L88-L9
 npx tsc --noEmit
 ```
 
-Esperado: ningún error en `app/(tabs)/compromisos.tsx`. El total sigue siendo 4 (los de `components/Themed.tsx`, la línea base documentada en *Global Constraints*).
+Esperado: cero errores.
 
 - [ ] **Paso 5: Verificar en el dispositivo**
 
@@ -1490,7 +1494,7 @@ export function useGuardadoModal(onCerrar: () => void) {
 npx tsc --noEmit
 ```
 
-Esperado: ningún error nuevo — el total sigue siendo 4 (línea base de `components/Themed.tsx`). Que los componentes aún no se usen en ninguna pantalla es correcto en este punto.
+Esperado: cero errores. Que los componentes aún no se usen en ninguna pantalla es correcto en este punto.
 
 - [ ] **Paso 5: Commit**
 
@@ -1737,7 +1741,7 @@ por:
 npx tsc --noEmit
 ```
 
-Esperado: ningún error nuevo — el total sigue siendo 4 (línea base de `components/Themed.tsx`).
+Esperado: cero errores.
 
 - [ ] **Paso 6: Verificar en el dispositivo**
 
@@ -2028,7 +2032,7 @@ Y junto al `<ModalDeuda .../>` que montaste en la Tarea 6:
 npx tsc --noEmit
 ```
 
-Esperado: ningún error nuevo — el total sigue siendo 4 (línea base de `components/Themed.tsx`).
+Esperado: cero errores.
 
 - [ ] **Paso 5: Verificar en el dispositivo**
 
@@ -3038,7 +3042,7 @@ npx tsc --noEmit
 npm test
 ```
 
-Esperado: `tsc` sin errores nuevos (total 4, la línea base de `components/Themed.tsx`); `npm test` con todas las suites en verde.
+Esperado: `tsc` con cero errores; `npm test` con todas las suites en verde.
 
 - [ ] **Paso 10: Verificación manual completa (criterios de cierre, spec §7.3)**
 
