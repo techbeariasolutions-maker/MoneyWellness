@@ -686,6 +686,8 @@ export interface DbDePrueba {
   getAllAsync: (sql: string, params?: unknown[]) => Promise<any[]>;
   getFirstAsync: (sql: string, params?: unknown[]) => Promise<any>;
   runAsync: (sql: string, params?: unknown[]) => Promise<ResultadoRun>;
+  /** Emula la transacción de expo-sqlite: confirma al terminar, revierte si algo lanza. */
+  withTransactionAsync: (tarea: () => Promise<void>) => Promise<void>;
   /** Acceso directo a better-sqlite3 para preparar datos y hacer aserciones. */
   raw: Database.Database;
   cerrar: () => void;
@@ -733,6 +735,16 @@ export function crearDbDePrueba(opciones: { conSeed?: boolean } = {}): DbDePrueb
       // better-sqlite3 usa 'lastInsertRowid' (d minúscula);
       // expo-sqlite usa 'lastInsertRowId' (I mayúscula). No confundirlos.
       return { lastInsertRowId: Number(info.lastInsertRowid), changes: info.changes };
+    },
+    withTransactionAsync: async (tarea) => {
+      raw.exec('BEGIN');
+      try {
+        await tarea();
+        raw.exec('COMMIT');
+      } catch (e) {
+        raw.exec('ROLLBACK');
+        throw e;
+      }
     },
     raw,
     cerrar: () => raw.close(),
@@ -2280,6 +2292,38 @@ describe('marcarPagoFijoComoPagado', () => {
     expect(total.n).toBe(1);
   });
 
+  it('enlaza la transacción cuando ya existía un registro del mes sin pagar', async () => {
+    const pagoId = crearPagoFijoEnDb(10);
+    // Sin esta prueba la rama UPDATE nunca se ejecuta: las demás siempre
+    // pasan por el INSERT porque no hay registro previo.
+    db.raw.prepare(
+      `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado) VALUES (?, 3, 2026, 0)`
+    ).run(pagoId);
+
+    await useAppStore.getState().marcarPagoFijoComoPagado(pagoId, 3, 2026);
+
+    const registros = db.raw.prepare(`SELECT * FROM pagos_fijos_registro`).all() as any[];
+    expect(registros).toHaveLength(1); // actualizó el existente, no creó otro
+    expect(registros[0].pagado).toBe(1);
+
+    const transaccion = db.raw.prepare(`SELECT id FROM transacciones`).get() as any;
+    expect(registros[0].transaccion_id).toBe(transaccion.id);
+  });
+
+  it('no altera el registro existente al marcar dos veces', async () => {
+    const pagoId = crearPagoFijoEnDb(10);
+
+    await useAppStore.getState().marcarPagoFijoComoPagado(pagoId, 3, 2026);
+    const antes = db.raw.prepare(`SELECT * FROM pagos_fijos_registro`).get() as any;
+
+    await useAppStore.getState().marcarPagoFijoComoPagado(pagoId, 3, 2026);
+    const despues = db.raw.prepare(`SELECT * FROM pagos_fijos_registro`).get() as any;
+
+    // Contar transacciones no basta: un UPDATE con las columnas mal puestas
+    // corrompería la fila sin duplicar nada.
+    expect(despues).toEqual(antes);
+  });
+
   it('usa "Otros Gastos" y la primera cuenta activa si el pago fijo no las tiene', async () => {
     const pagoId = crearPagoFijoEnDb(10, { conCuenta: false });
 
@@ -2382,27 +2426,33 @@ Reemplaza el cuerpo completo de la acción en [store/useAppStore.ts:386-408](../
       // no hoy, para que caiga en el resumen del mes correcto.
       const fecha = fechaDelPagoFijo(pago.dia_del_mes, mes, anio);
 
-      const resultado = await db.runAsync(
-        `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
-         VALUES (?, 'egreso', ?, ?, ?, ?, 'auto_commitment', ?)`,
-        [pago.monto, cuenta_id, categoria_id, pago.nombre, fecha, pago_fijo_id]
-      );
-      const transaccion_id = resultado.lastInsertRowId;
+      // Tarjeta 4: el egreso y el registro del mes se escriben en una sola
+      // transacción. Si sólo cuajara el primero, el saldo ya habría bajado pero
+      // nada constaría como pagado, y el guardo de idempotencia de arriba no
+      // podría verlo: un segundo intento cobraría dos veces.
+      await db.withTransactionAsync(async () => {
+        const resultado = await db.runAsync(
+          `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
+           VALUES (?, 'egreso', ?, ?, ?, ?, 'auto_commitment', ?)`,
+          [pago.monto, cuenta_id, categoria_id, pago.nombre, fecha, pago_fijo_id]
+        );
+        const transaccion_id = resultado.lastInsertRowId;
 
-      if (registro) {
-        await db.runAsync(
-          `UPDATE pagos_fijos_registro
-             SET pagado = 1, fecha_pago = date('now','localtime'), transaccion_id = ?
-           WHERE id = ?`,
-          [transaccion_id, registro.id]
-        );
-      } else {
-        await db.runAsync(
-          `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago, transaccion_id)
-           VALUES (?, ?, ?, 1, date('now','localtime'), ?)`,
-          [pago_fijo_id, mes, anio, transaccion_id]
-        );
-      }
+        if (registro) {
+          await db.runAsync(
+            `UPDATE pagos_fijos_registro
+               SET pagado = 1, fecha_pago = date('now','localtime'), transaccion_id = ?
+             WHERE id = ?`,
+            [transaccion_id, registro.id]
+          );
+        } else {
+          await db.runAsync(
+            `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago, transaccion_id)
+             VALUES (?, ?, ?, 1, date('now','localtime'), ?)`,
+            [pago_fijo_id, mes, anio, transaccion_id]
+          );
+        }
+      });
 
       // El historial y el resumen siempre miran el mes actual (misma convención que
       // agregarTransaccion); el calendario, el mes sobre el que se actuó.
