@@ -13,6 +13,9 @@ import {
 } from '../types';
 // Tarjeta 4: acota el día del pago fijo al último día real del mes.
 import { fechaDelPagoFijo } from '../utils/fechas';
+// Tarjeta 4: fallback de categoría cuando el pago fijo no tiene una asignada.
+import { CATEGORIA_OTROS_GASTOS } from '../database/schema';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 // ─── Interfaces del Store ─────────────────────────────────
 
@@ -77,6 +80,35 @@ interface AppState {
   cargarTodo: () => Promise<void>;
   limpiarError: () => void;
 }
+
+// ─── Helpers privados ─────────────────────────────────────
+// Tarjeta 4: marcar un pago fijo o abonar a una deuda genera un egreso real,
+// y transacciones.cuenta_id / categoria_id son NOT NULL. Estos helpers
+// resuelven un valor razonable cuando el compromiso no lo tiene guardado.
+
+/** Subconjunto de la API de expo-sqlite que necesitan los helpers. */
+type DbLectura = Pick<SQLiteDatabase, 'getFirstAsync'>;
+
+const resolverCategoriaEgreso = async (db: DbLectura): Promise<number | null> => {
+  const porNombre = await db.getFirstAsync<{ id: number }>(
+    `SELECT id FROM categorias WHERE nombre = ? AND tipo = 'egreso' LIMIT 1`,
+    [CATEGORIA_OTROS_GASTOS]
+  );
+  if (porNombre) return porNombre.id;
+
+  // Si el usuario borró la categoría del seed, cualquier egreso sirve.
+  const cualquiera = await db.getFirstAsync<{ id: number }>(
+    `SELECT id FROM categorias WHERE tipo = 'egreso' ORDER BY id LIMIT 1`
+  );
+  return cualquiera ? cualquiera.id : null;
+};
+
+const resolverCuentaPorDefecto = async (db: DbLectura): Promise<number | null> => {
+  const cuenta = await db.getFirstAsync<{ id: number }>(
+    `SELECT id FROM cuentas WHERE activa = 1 ORDER BY created_at ASC, id ASC LIMIT 1`
+  );
+  return cuenta ? cuenta.id : null;
+};
 
 // ─── Store ────────────────────────────────────────────────
 
@@ -388,23 +420,70 @@ export const useAppStore = create<AppState>((set, get) => ({
   marcarPagoFijoComoPagado: async (pago_fijo_id, mes, anio) => {
     try {
       const db = await getDatabase();
-      const existente = await db.getFirstAsync<{ id: number }>(
-        `SELECT id FROM pagos_fijos_registro WHERE pago_fijo_id = ? AND mes = ? AND anio = ?`,
+
+      const registro = await db.getFirstAsync<{ id: number; pagado: number }>(
+        `SELECT id, pagado FROM pagos_fijos_registro WHERE pago_fijo_id = ? AND mes = ? AND anio = ?`,
         [pago_fijo_id, mes, anio]
       );
-      if (existente) {
+      // Si ya estaba pagado no hay nada que hacer: repetirlo duplicaría el egreso.
+      if (registro && registro.pagado === 1) return;
+
+      const pago = await db.getFirstAsync<PagoFijo>(
+        `SELECT * FROM pagos_fijos WHERE id = ?`, [pago_fijo_id]
+      );
+      if (!pago) {
+        set({ error: 'El pago fijo ya no existe' });
+        return;
+      }
+
+      // Tarjeta 4: marcar un pago fijo como pagado genera un egreso real. El esquema
+      // ya lo anticipaba (source = 'auto_commitment', referencia_id, transaccion_id)
+      // pero ninguna función lo usaba, así que el balance no reflejaba la salida.
+      const cuenta_id = pago.cuenta_id ?? await resolverCuentaPorDefecto(db);
+      const categoria_id = pago.categoria_id ?? await resolverCategoriaEgreso(db);
+      if (!cuenta_id || !categoria_id) {
+        set({ error: 'Necesitas al menos una cuenta activa y una categoría de egreso' });
+        return;
+      }
+
+      // La transacción se fecha el día en que el pago cae DENTRO del mes marcado,
+      // no hoy, para que caiga en el resumen del mes correcto.
+      const fecha = fechaDelPagoFijo(pago.dia_del_mes, mes, anio);
+
+      const resultado = await db.runAsync(
+        `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
+         VALUES (?, 'egreso', ?, ?, ?, ?, 'auto_commitment', ?)`,
+        [pago.monto, cuenta_id, categoria_id, pago.nombre, fecha, pago_fijo_id]
+      );
+      const transaccion_id = resultado.lastInsertRowId;
+
+      if (registro) {
         await db.runAsync(
-          `UPDATE pagos_fijos_registro SET pagado = 1, fecha_pago = date('now') WHERE id = ?`,
-          [existente.id]
+          `UPDATE pagos_fijos_registro
+             SET pagado = 1, fecha_pago = date('now','localtime'), transaccion_id = ?
+           WHERE id = ?`,
+          [transaccion_id, registro.id]
         );
       } else {
         await db.runAsync(
-          `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago) VALUES (?, ?, ?, 1, date('now'))`,
-          [pago_fijo_id, mes, anio]
+          `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago, transaccion_id)
+           VALUES (?, ?, ?, 1, date('now','localtime'), ?)`,
+          [pago_fijo_id, mes, anio, transaccion_id]
         );
       }
-      await get().cargarPagosFijos();
+
+      // El historial y el resumen siempre miran el mes actual (misma convención que
+      // agregarTransaccion); el calendario, el mes sobre el que se actuó.
+      const now = new Date();
+      await Promise.all([
+        get().cargarPagosFijos(),
+        get().cargarCuentas(),
+        get().cargarTransacciones(now.getMonth() + 1, now.getFullYear()),
+        get().cargarResumenMes(now.getMonth() + 1, now.getFullYear()),
+        get().cargarEventosCalendario(mes, anio),
+      ]);
     } catch (e) {
+      console.error('marcarPagoFijoComoPagado', e);
       set({ error: 'Error al marcar pago como pagado' });
     }
   },
