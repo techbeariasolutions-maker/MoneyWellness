@@ -2652,26 +2652,31 @@ Reemplaza el cuerpo completo de la acción en [store/useAppStore.ts:318-333](../
         return;
       }
 
-      await db.runAsync(
-        `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
-         VALUES (?, 'egreso', ?, ?, ?, date('now','localtime'), 'auto_commitment', ?)`,
-        [monto_pago, cuenta_id, categoria_id, `Abono a ${deuda.acreedor}`, deuda_id]
-      );
+      // Tarjeta 4: el egreso y el descuento del saldo van en una sola
+      // transacción. Si sólo cuajara el primero, al usuario le habría salido el
+      // dinero de la cuenta sin que la deuda bajara ni un peso.
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
+           VALUES (?, 'egreso', ?, ?, ?, date('now','localtime'), 'auto_commitment', ?)`,
+          [monto_pago, cuenta_id, categoria_id, `Abono a ${deuda.acreedor}`, deuda_id]
+        );
 
-      // ROUND a 2 decimales: sin él, tres abonos de 333.33 sobre 999.99 dejan un
-      // residuo de coma flotante (~1e-13) y la deuda nunca se marcaría liquidada.
-      await db.runAsync(
-        `UPDATE deudas
-            SET saldo_pendiente = MAX(0, ROUND(saldo_pendiente - ?, 2)),
-                updated_at = datetime('now')
-          WHERE id = ?`,
-        [monto_pago, deuda_id]
-      );
+        // ROUND a 2 decimales: sin él, tres abonos de 333.33 sobre 999.99 dejan un
+        // residuo de coma flotante (~1e-13) y la deuda nunca se marcaría liquidada.
+        await db.runAsync(
+          `UPDATE deudas
+              SET saldo_pendiente = MAX(0, ROUND(saldo_pendiente - ?, 2)),
+                  updated_at = datetime('now')
+            WHERE id = ?`,
+          [monto_pago, deuda_id]
+        );
 
-      const actualizada = await db.getFirstAsync<Deuda>(`SELECT * FROM deudas WHERE id = ?`, [deuda_id]);
-      if (actualizada && actualizada.saldo_pendiente <= 0) {
-        await db.runAsync(`UPDATE deudas SET liquidada = 1 WHERE id = ?`, [deuda_id]);
-      }
+        const actualizada = await db.getFirstAsync<Deuda>(`SELECT * FROM deudas WHERE id = ?`, [deuda_id]);
+        if (actualizada && actualizada.saldo_pendiente <= 0) {
+          await db.runAsync(`UPDATE deudas SET liquidada = 1 WHERE id = ?`, [deuda_id]);
+        }
+      });
 
       const now = new Date();
       await Promise.all([
