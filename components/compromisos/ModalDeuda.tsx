@@ -14,9 +14,12 @@ import { CampoTexto, SelectorColor, COLORES_COMPROMISO } from './CamposFormulari
 interface ModalDeudaProps {
   visible: boolean;
   onCerrar: () => void;
+  /** Tarjeta 4: se ejecuta sólo si la creación tuvo éxito, para repintar el
+   * calendario (misma forma que ModalAbono ya usa). */
+  onExito?: () => void;
 }
 
-export function ModalDeuda({ visible, onCerrar }: ModalDeudaProps) {
+export function ModalDeuda({ visible, onCerrar, onExito }: ModalDeudaProps) {
   const crearDeuda = useAppStore(estado => estado.crearDeuda);
   const { guardando, error, setError, guardar } = useGuardadoModal(onCerrar);
 
@@ -60,7 +63,10 @@ export function ModalDeuda({ visible, onCerrar }: ModalDeudaProps) {
       fecha_limite: fechaLimite.trim() || undefined,
       color,
     }));
-    if (guardado) limpiar();
+    if (guardado) {
+      limpiar();
+      onExito?.();
+    }
   };
 
   return (

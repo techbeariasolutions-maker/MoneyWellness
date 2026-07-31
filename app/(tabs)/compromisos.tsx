@@ -85,6 +85,15 @@ export default function CompromisosScreen() {
 
   // Marcar un pago fijo no necesita modal: no hay nada que capturar.
   const confirmarPagoFijo = (pagoFijoId: number, nombre: string, monto: number) => {
+    // Tarjeta 4: el mes es el ACTUAL, no mesVisible. Este botón vive en la
+    // sub-vista Fijos, cuyo estado "pagado este mes" lo calcula
+    // cargarPagosFijos siempre contra hoy. Usar el mes del calendario
+    // registraría el pago en un mes que esta lista no mira, y la tarjeta
+    // seguiría diciendo "Pendiente" para siempre.
+    const hoy = new Date();
+    const mesPago = hoy.getMonth() + 1;
+    const anioPago = hoy.getFullYear();
+
     Alert.alert(
       'Registrar pago',
       `¿Registrar el pago de ${nombre} por ${formatMonto(monto)}? Se creará el egreso en tu cuenta.`,
@@ -97,7 +106,7 @@ export default function CompromisosScreen() {
             // mostrar el error, y marcarPagoFijoComoPagado sí puede fallar
             // (por ejemplo, si no queda ninguna cuenta activa).
             limpiarError();
-            await marcarPagoFijoComoPagado(pagoFijoId, mesVisible.mes, mesVisible.anio);
+            await marcarPagoFijoComoPagado(pagoFijoId, mesPago, anioPago);
             const errorDelStore = useAppStore.getState().error;
             if (errorDelStore) {
               Alert.alert('No se pudo registrar el pago', errorDelStore);
@@ -117,7 +126,10 @@ export default function CompromisosScreen() {
       markedDates[ev.fecha] = { dots: [] };
     }
     // Agregar un puntito con el color del evento
-    markedDates[ev.fecha].dots.push({ key: ev.id.toString(), color: ev.color });
+    // Tarjeta 4: el id sólo es único por tabla. Una deuda y un pago fijo con
+    // el mismo id en el mismo día colisionarían en esta key (igual que ya se
+    // evita más abajo, en la lista de tarjetas del día).
+    markedDates[ev.fecha].dots.push({ key: `${ev.tipo}-${ev.id}`, color: ev.color });
   });
 
   // Marcar el día seleccionado
@@ -310,9 +322,27 @@ export default function CompromisosScreen() {
         <View style={{ height: 100 }} />
       </ScrollView>
 
-      <ModalDeuda visible={modalActivo === 'deuda'} onCerrar={() => setModalActivo(null)} />
-      <ModalPagoFijo visible={modalActivo === 'pagoFijo'} onCerrar={() => setModalActivo(null)} />
-      <ModalGastoPlaneado visible={modalActivo === 'gastoPlaneado'} onCerrar={() => setModalActivo(null)} />
+      {/* Tarjeta 4: onExito repinta el calendario del mes visible. Sin esto,
+          crear una deuda con fecha_limite en el mes a la vista (o un pago
+          fijo, que recurre todos los meses) no pintaría su punto hasta que
+          el usuario cambiara de mes o volviera a la pantalla — cerrar un
+          modal es un cambio de estado local, no un foco, así que
+          useFocusEffect no se dispara. */}
+      <ModalDeuda
+        visible={modalActivo === 'deuda'}
+        onCerrar={() => setModalActivo(null)}
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
+      <ModalPagoFijo
+        visible={modalActivo === 'pagoFijo'}
+        onCerrar={() => setModalActivo(null)}
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
+      <ModalGastoPlaneado
+        visible={modalActivo === 'gastoPlaneado'}
+        onCerrar={() => setModalActivo(null)}
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
 
       <ModalAbono
         visible={deudaEnAbono !== null}

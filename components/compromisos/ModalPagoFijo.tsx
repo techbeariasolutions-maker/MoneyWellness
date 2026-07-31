@@ -18,9 +18,12 @@ import {
 interface ModalPagoFijoProps {
   visible: boolean;
   onCerrar: () => void;
+  /** Tarjeta 4: se ejecuta sólo si la creación tuvo éxito, para repintar el
+   * calendario (misma forma que ModalAbono ya usa). */
+  onExito?: () => void;
 }
 
-export function ModalPagoFijo({ visible, onCerrar }: ModalPagoFijoProps) {
+export function ModalPagoFijo({ visible, onCerrar, onExito }: ModalPagoFijoProps) {
   const crearPagoFijo = useAppStore(estado => estado.crearPagoFijo);
   const cuentas = useAppStore(estado => estado.cuentas);
   const categorias = useAppStore(estado => estado.categorias);
@@ -71,7 +74,10 @@ export function ModalPagoFijo({ visible, onCerrar }: ModalPagoFijoProps) {
       color,
       icono,
     }));
-    if (guardado) limpiar();
+    if (guardado) {
+      limpiar();
+      onExito?.();
+    }
   };
 
   return (

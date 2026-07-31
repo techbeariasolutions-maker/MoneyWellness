@@ -17,9 +17,12 @@ import {
 interface ModalGastoPlaneadoProps {
   visible: boolean;
   onCerrar: () => void;
+  /** Tarjeta 4: se ejecuta sólo si la creación tuvo éxito, para repintar el
+   * calendario (misma forma que ModalAbono ya usa). */
+  onExito?: () => void;
 }
 
-export function ModalGastoPlaneado({ visible, onCerrar }: ModalGastoPlaneadoProps) {
+export function ModalGastoPlaneado({ visible, onCerrar, onExito }: ModalGastoPlaneadoProps) {
   const crearGastoPlaneado = useAppStore(estado => estado.crearGastoPlaneado);
   const { guardando, error, setError, guardar } = useGuardadoModal(onCerrar);
 
@@ -54,7 +57,10 @@ export function ModalGastoPlaneado({ visible, onCerrar }: ModalGastoPlaneadoProp
       color,
       icono,
     }));
-    if (guardado) limpiar();
+    if (guardado) {
+      limpiar();
+      onExito?.();
+    }
   };
 
   return (
