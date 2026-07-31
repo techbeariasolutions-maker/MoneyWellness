@@ -7,8 +7,13 @@ import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Keyboa
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, Radius } from '../../constants/Theme';
 
+// El tipo `string[]` es explícito a propósito. `Colors` está declarado
+// `as const`, así que sin la anotación TypeScript infiere la unión de los
+// literales de color; entonces `useState(COLORES_COMPROMISO[0])` en los
+// modales produce un `setColor` que ya no cumple la firma
+// `(color: string) => void` que espera SelectorColor.
 /** Paleta ofrecida al usuario, tomada de los semánticos del tema. */
-export const COLORES_COMPROMISO = [
+export const COLORES_COMPROMISO: string[] = [
   Colors.debt,     // naranja
   Colors.planned,  // púrpura
   Colors.accent,   // azul
@@ -18,7 +23,7 @@ export const COLORES_COMPROMISO = [
 ];
 
 /** Iconos de Ionicons ofrecidos para pagos fijos y gastos planeados. */
-export const ICONOS_COMPROMISO = [
+export const ICONOS_COMPROMISO: string[] = [
   'repeat', 'card', 'home', 'phone-portrait', 'flash',
   'airplane', 'car', 'gift', 'school', 'fitness',
 ];

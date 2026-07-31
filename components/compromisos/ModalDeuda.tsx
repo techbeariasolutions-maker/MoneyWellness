@@ -24,11 +24,7 @@ export function ModalDeuda({ visible, onCerrar }: ModalDeudaProps) {
   const [saldoPendiente, setSaldoPendiente] = useState('');
   const [tasaInteres, setTasaInteres] = useState('');
   const [fechaLimite, setFechaLimite] = useState('');
-  // Anotación explícita: sin ella, TS infiere el tipo unión de los literales
-  // de COLORES_COMPROMISO (viene de un objeto `as const`) en vez de `string`,
-  // y `setColor` deja de cumplir la firma `(color: string) => void` de
-  // SelectorColor. No es un cambio de comportamiento, sólo de tipo.
-  const [color, setColor] = useState<string>(COLORES_COMPROMISO[0]);
+  const [color, setColor] = useState(COLORES_COMPROMISO[0]);
 
   const limpiar = () => {
     setAcreedor(''); setMontoTotal(''); setSaldoPendiente('');
