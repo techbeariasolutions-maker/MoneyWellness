@@ -18,6 +18,8 @@ export interface DbDePrueba {
   getAllAsync: (sql: string, params?: unknown[]) => Promise<any[]>;
   getFirstAsync: (sql: string, params?: unknown[]) => Promise<any>;
   runAsync: (sql: string, params?: unknown[]) => Promise<ResultadoRun>;
+  /** Emula la transacción de expo-sqlite: confirma al terminar, revierte si algo lanza. */
+  withTransactionAsync: (tarea: () => Promise<void>) => Promise<void>;
   /** Acceso directo a better-sqlite3 para preparar datos y hacer aserciones. */
   raw: Database.Database;
   cerrar: () => void;
@@ -65,6 +67,16 @@ export function crearDbDePrueba(opciones: { conSeed?: boolean } = {}): DbDePrueb
       // better-sqlite3 usa 'lastInsertRowid' (d minúscula);
       // expo-sqlite usa 'lastInsertRowId' (I mayúscula). No confundirlos.
       return { lastInsertRowId: Number(info.lastInsertRowid), changes: info.changes };
+    },
+    withTransactionAsync: async (tarea) => {
+      raw.exec('BEGIN');
+      try {
+        await tarea();
+        raw.exec('COMMIT');
+      } catch (e) {
+        raw.exec('ROLLBACK');
+        throw e;
+      }
     },
     raw,
     cerrar: () => raw.close(),

@@ -450,27 +450,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       // no hoy, para que caiga en el resumen del mes correcto.
       const fecha = fechaDelPagoFijo(pago.dia_del_mes, mes, anio);
 
-      const resultado = await db.runAsync(
-        `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
-         VALUES (?, 'egreso', ?, ?, ?, ?, 'auto_commitment', ?)`,
-        [pago.monto, cuenta_id, categoria_id, pago.nombre, fecha, pago_fijo_id]
-      );
-      const transaccion_id = resultado.lastInsertRowId;
+      // Tarjeta 4: el egreso y el registro del mes se escriben en una sola
+      // transacción. Si sólo cuajara el primero, el saldo ya habría bajado pero
+      // nada constaría como pagado, y el guardo de idempotencia de arriba no
+      // podría verlo: un segundo intento cobraría dos veces.
+      await db.withTransactionAsync(async () => {
+        const resultado = await db.runAsync(
+          `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
+           VALUES (?, 'egreso', ?, ?, ?, ?, 'auto_commitment', ?)`,
+          [pago.monto, cuenta_id, categoria_id, pago.nombre, fecha, pago_fijo_id]
+        );
+        const transaccion_id = resultado.lastInsertRowId;
 
-      if (registro) {
-        await db.runAsync(
-          `UPDATE pagos_fijos_registro
-             SET pagado = 1, fecha_pago = date('now','localtime'), transaccion_id = ?
-           WHERE id = ?`,
-          [transaccion_id, registro.id]
-        );
-      } else {
-        await db.runAsync(
-          `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago, transaccion_id)
-           VALUES (?, ?, ?, 1, date('now','localtime'), ?)`,
-          [pago_fijo_id, mes, anio, transaccion_id]
-        );
-      }
+        if (registro) {
+          await db.runAsync(
+            `UPDATE pagos_fijos_registro
+               SET pagado = 1, fecha_pago = date('now','localtime'), transaccion_id = ?
+             WHERE id = ?`,
+            [transaccion_id, registro.id]
+          );
+        } else {
+          await db.runAsync(
+            `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago, transaccion_id)
+             VALUES (?, ?, ?, 1, date('now','localtime'), ?)`,
+            [pago_fijo_id, mes, anio, transaccion_id]
+          );
+        }
+      });
 
       // El historial y el resumen siempre miran el mes actual (misma convención que
       // agregarTransaccion); el calendario, el mes sobre el que se actuó.

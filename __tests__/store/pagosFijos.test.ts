@@ -90,6 +90,38 @@ describe('marcarPagoFijoComoPagado', () => {
     expect(total.n).toBe(1);
   });
 
+  it('enlaza la transacción cuando ya existía un registro del mes sin pagar', async () => {
+    const pagoId = crearPagoFijoEnDb(10);
+    // Sin esta prueba la rama UPDATE nunca se ejecuta: las demás siempre
+    // pasan por el INSERT porque no hay registro previo.
+    db.raw.prepare(
+      `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado) VALUES (?, 3, 2026, 0)`
+    ).run(pagoId);
+
+    await useAppStore.getState().marcarPagoFijoComoPagado(pagoId, 3, 2026);
+
+    const registros = db.raw.prepare(`SELECT * FROM pagos_fijos_registro`).all() as any[];
+    expect(registros).toHaveLength(1); // actualizó el existente, no creó otro
+    expect(registros[0].pagado).toBe(1);
+
+    const transaccion = db.raw.prepare(`SELECT id FROM transacciones`).get() as any;
+    expect(registros[0].transaccion_id).toBe(transaccion.id);
+  });
+
+  it('no altera el registro existente al marcar dos veces', async () => {
+    const pagoId = crearPagoFijoEnDb(10);
+
+    await useAppStore.getState().marcarPagoFijoComoPagado(pagoId, 3, 2026);
+    const antes = db.raw.prepare(`SELECT * FROM pagos_fijos_registro`).get() as any;
+
+    await useAppStore.getState().marcarPagoFijoComoPagado(pagoId, 3, 2026);
+    const despues = db.raw.prepare(`SELECT * FROM pagos_fijos_registro`).get() as any;
+
+    // Contar transacciones no basta: un UPDATE con las columnas mal puestas
+    // corrompería la fila sin duplicar nada.
+    expect(despues).toEqual(antes);
+  });
+
   it('usa "Otros Gastos" y la primera cuenta activa si el pago fijo no las tiene', async () => {
     const pagoId = crearPagoFijoEnDb(10, { conCuenta: false });
 
