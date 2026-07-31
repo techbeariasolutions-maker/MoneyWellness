@@ -253,12 +253,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   eliminarTransaccion: async (id) => {
     try {
       const db = await getDatabase();
-      await db.runAsync(`DELETE FROM transacciones WHERE id = ?`, [id]);
+      await db.withTransactionAsync(async () => {
+        // Tarjeta 4: marcar un pago fijo enlaza su egreso en
+        // pagos_fijos_registro.transaccion_id. Con las FK activas, borrar la
+        // transacción sin desenlazarla primero falla y el usuario no ve por
+        // qué. Desmarcar el pago es además lo correcto: si el egreso se borra,
+        // el pago deja de estar hecho.
+        await db.runAsync(
+          `UPDATE pagos_fijos_registro SET pagado = 0, transaccion_id = NULL WHERE transaccion_id = ?`,
+          [id]
+        );
+        await db.runAsync(`DELETE FROM transacciones WHERE id = ?`, [id]);
+      });
       const now = new Date();
       await Promise.all([
         get().cargarTransacciones(now.getMonth() + 1, now.getFullYear()),
         get().cargarCuentas(),
         get().cargarResumenMes(now.getMonth() + 1, now.getFullYear()),
+        get().cargarPagosFijos(),
       ]);
     } catch (e) {
       set({ error: 'Error al eliminar transacción' });
@@ -363,6 +375,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
+      // Tarjeta 4: el store no puede depender de que la UI valide por él.
+      if (!(monto_pago > 0)) {
+        set({ error: 'El monto del abono debe ser mayor a 0' });
+        return;
+      }
+
       // Tarjeta 4: abonar a una deuda es una salida de dinero real. La tabla
       // `deudas` no tiene categoría, así que se imputa a "Otros Gastos" del seed.
       const categoria_id = await resolverCategoriaEgreso(db);
@@ -372,8 +390,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       // Tarjeta 4: el egreso y el descuento del saldo van en una sola
-      // transacción. Si sólo cuajara el primero, al usuario le habría salido el
-      // dinero de la cuenta sin que la deuda bajara ni un peso.
+      // transacción: o se confirman los dos, o se revierten los dos. Sin esto,
+      // si sólo cuajara el primero, al usuario le habría salido el dinero de
+      // la cuenta sin que la deuda bajara ni un peso. Nota: withTransactionAsync
+      // no es exclusiva — expo-sqlite documenta que otra consulta async puede
+      // intercalarse — así que esto es una garantía de todo-o-nada, no de
+      // aislamiento frente a lecturas/escrituras concurrentes.
       await db.withTransactionAsync(async () => {
         await db.runAsync(
           `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
@@ -495,9 +517,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       const fecha = fechaDelPagoFijo(pago.dia_del_mes, mes, anio);
 
       // Tarjeta 4: el egreso y el registro del mes se escriben en una sola
-      // transacción. Si sólo cuajara el primero, el saldo ya habría bajado pero
-      // nada constaría como pagado, y el guardo de idempotencia de arriba no
-      // podría verlo: un segundo intento cobraría dos veces.
+      // transacción: o se confirman los dos, o se revierten los dos. Sin esto,
+      // si sólo cuajara el primero, el saldo ya habría bajado pero nada
+      // constaría como pagado, y el guardo de idempotencia de arriba no podría
+      // verlo: un segundo intento cobraría dos veces. Nota: withTransactionAsync
+      // no es exclusiva — expo-sqlite documenta que otra consulta async puede
+      // intercalarse — así que esto es una garantía de todo-o-nada, no de
+      // aislamiento frente a lecturas/escrituras concurrentes.
       await db.withTransactionAsync(async () => {
         const resultado = await db.runAsync(
           `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)

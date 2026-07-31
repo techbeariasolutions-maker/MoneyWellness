@@ -132,3 +132,31 @@ describe('marcarPagoFijoComoPagado', () => {
     expect(transaccion.cuenta_id).toBe(cuentaId);
   });
 });
+
+describe('eliminarTransaccion (pago fijo enlazado)', () => {
+  it('desenlaza el registro del pago fijo antes de borrar, para no violar la FK', async () => {
+    const pagoId = crearPagoFijoEnDb(10);
+    await useAppStore.getState().marcarPagoFijoComoPagado(pagoId, 3, 2026);
+
+    const transaccion = db.raw.prepare(`SELECT id FROM transacciones`).get() as any;
+    expect(transaccion).toBeDefined();
+
+    await useAppStore.getState().eliminarTransaccion(transaccion.id);
+
+    // La FK en pagos_fijos_registro.transaccion_id exige desenlazar antes de
+    // borrar. Si eliminarTransaccion no lo hace, este DELETE falla y la fila
+    // sigue existiendo: este assert es el que distingue el borrado real de
+    // un error silencioso tragado por el catch.
+    const totalTransacciones = db.raw.prepare(`SELECT COUNT(*) as n FROM transacciones`).get() as any;
+    expect(totalTransacciones.n).toBe(0);
+
+    // Desmarcar el pago es la semántica correcta: si el egreso ya no existe,
+    // el pago fijo deja de estar "hecho" para ese mes.
+    const registro = db.raw.prepare(`SELECT * FROM pagos_fijos_registro`).get() as any;
+    expect(registro.pagado).toBe(0);
+    expect(registro.transaccion_id).toBeNull();
+
+    // El store no debe quedar con un error colgado tras un borrado exitoso.
+    expect(useAppStore.getState().error).toBeNull();
+  });
+});
