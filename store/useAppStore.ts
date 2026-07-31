@@ -11,6 +11,8 @@ import {
   ResumenMes, GastoPorCategoria, EventoCalendario,
   NuevaCuentaDTO, NuevaDeudaDTO, NuevoPagoFijoDTO, NuevoGastoPlaneadoDTO
 } from '../types';
+// Tarjeta 4: acota el día del pago fijo al último día real del mes.
+import { fechaDelPagoFijo } from '../utils/fechas';
 
 // ─── Interfaces del Store ─────────────────────────────────
 
@@ -505,9 +507,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       `, [mes, anio]);
 
       for (const p of pagos) {
-        const dia = String(p.dia_del_mes).padStart(2, '0');
+        // Tarjeta 4: el día se acota al último día real del mes. Un pago fijo
+        // domiciliado el 31 generaba antes '2026-02-31', una fecha inexistente
+        // que el calendario simplemente no podía pintar.
         eventos.push({
-          fecha: `${anio}-${mesStr}-${dia}`,
+          fecha: fechaDelPagoFijo(p.dia_del_mes, mes, anio),
           tipo: 'pago_fijo',
           nombre: p.nombre,
           monto: p.monto,
@@ -555,6 +559,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       set({ eventosCalendario: eventos });
     } catch (e) {
+      // Tarjeta 4: sin esto la excepción original se perdía y no había forma
+      // de diagnosticar el fallo en la consola de Expo.
+      console.error('cargarEventosCalendario', e);
       set({ error: 'Error al cargar eventos del calendario' });
     }
   },
