@@ -23,10 +23,19 @@ El **ledger** (`.superpowers/sdd/2026-07-30-calendario-compromisos/progress.md`)
 | Comprobación | Resultado |
 |---|---|
 | `npm test` | **15/15 en verde**, 2 suites, salida limpia |
-| `npx tsc --noEmit` | **0 errores** |
+| `npx tsc --noEmit` | **0 errores en código nuestro** (ver nota abajo) |
 | `npx expo export --platform ios` | Empaqueta sin error (2228 módulos) |
+| Metro con `expo start` | `packager-status:running`, HTTP 200 |
 | Árbol de trabajo | Limpio |
 | Commits sin `Co-Authored-By` | Confirmado en toda la rama |
+
+> **Nota sobre `tsc`:** la cuenta depende del entorno. En un clon limpio da **0**. En cuanto corres `expo start` o `expo export`, se genera `.expo/types/router.d.ts`, que activa las rutas tipadas, y aparece **1 error preexistente** en `components/ExternalLink.tsx:11` — *boilerplate* de la plantilla de Expo, ajeno a esta tarjeta. Los archivos generados están en `.gitignore`. El criterio real es: ningún error en código de la Tarjeta 4.
+
+> **Dos avisos de versión conocidos**, que muestra `expo start`:
+> - `@types/jest@30.0.0` cuando `jest` es 29.7.0 — **lo introduje yo en la Tarea 1**; lo correcto es `29.5.14`. No rompe nada (15/15 en verde, sin errores de tipos), pero conviene alinearlo al empezar la Tarea 5: `npm i -D @types/jest@29.5.14`.
+> - `typescript@6.0.3` y `@types/react@19.2.17` por encima de lo que Expo espera — **preexistentes**, ajenos a esta tarjeta.
+
+> **El bundle web falla y no importa.** `expo-sqlite` en web necesita `wa-sqlite.wasm`, que no viene en el paquete, así que bundlear para web revienta. El proyecto es iOS exclusivamente (HANDOVER §2); el bundle de iOS está sano. Ignora ese error si aparece al arrancar.
 
 ---
 

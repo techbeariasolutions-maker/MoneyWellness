@@ -22,9 +22,13 @@
 - **Rama:** `feature/calendario-compromisos`. Un commit por tarea.
 - **date-fns 4.4.0** ya está instalado; no agregar otra librería de fechas.
 - **Sin dependencias nuevas de producción.** Todo lo que se instala en este plan va a `devDependencies`. Única excepción, justificada en la Tarea 1: declarar `@expo/vector-icons`, que el código de producción ya importa en 7 archivos pero que nadie había puesto en `package.json`.
-- **Línea base de `npx tsc --noEmit`: 0 errores**, a partir de la Tarea 1. El repositorio arrancaba con 41 errores; la Tarea 1 los dejó todos en cero (ver su Paso 10 y la nota de alcance que lo acompaña). A partir de ahí el criterio de cualquier paso que verifique con `tsc` es literal: **cero errores**. Comando:
+- **Línea base de `npx tsc --noEmit`**, a partir de la Tarea 1. El repositorio arrancaba con 41 errores; la Tarea 1 los dejó en cero (ver su Paso 10 y la nota de alcance que lo acompaña). Pero la cuenta **depende del entorno**:
+  - **0 errores** en un clon limpio donde nunca se corrió `expo start` ni `expo export`.
+  - **1 error** en cuanto se corre cualquiera de los dos: generan `.expo/types/router.d.ts`, que activa las rutas tipadas (`"typedRoutes": true` en `app.json`), y entonces `components/ExternalLink.tsx:11` falla porque pasa un `string` donde el tipo exige una ruta conocida. Es *boilerplate* de la plantilla de Expo, ajeno a esta tarjeta, y los archivos generados están en `.gitignore`.
+
+  El criterio de cualquier paso que verifique con `tsc` es por tanto: **ningún error en código de esta tarjeta**, y como mucho ese único error preexistente en `ExternalLink.tsx`. Comando:
   ```powershell
-  npx tsc --noEmit 2>&1 | Select-String "error TS" | Measure-Object
+  npx tsc --noEmit 2>&1 | Select-String "error TS"
   ```
 
 ## Desviaciones respecto al spec
