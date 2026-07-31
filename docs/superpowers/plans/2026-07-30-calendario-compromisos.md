@@ -21,7 +21,11 @@
 - **Archivos compartidos:** `store/useAppStore.ts` y `database/db.ts` los toca también Alan (Tarjeta 2, en *Code Review*). Todo cambio en ellos es **aditivo** y lleva un comentario en español que explica su motivo, precedido de `Tarjeta 4:`.
 - **Rama:** `feature/calendario-compromisos`. Un commit por tarea.
 - **date-fns 4.4.0** ya está instalado; no agregar otra librería de fechas.
-- **Sin dependencias nuevas de producción.** Todo lo que se instala en este plan va a `devDependencies`.
+- **Sin dependencias nuevas de producción.** Todo lo que se instala en este plan va a `devDependencies`. Única excepción, justificada en la Tarea 1: declarar `@expo/vector-icons`, que el código de producción ya importa en 7 archivos pero que nadie había puesto en `package.json`.
+- **Línea base de `npx tsc --noEmit`: 4 errores en `components/Themed.tsx`.** Son *boilerplate* de la plantilla de Expo, ajenos a esta tarjeta y anteriores a esta rama. Cuando un paso pide verificar con `tsc`, el criterio es **no introducir errores nuevos por encima de esos 4**, no llegar a cero. Comando útil para comprobarlo:
+  ```powershell
+  npx tsc --noEmit 2>&1 | Select-String "error TS" | Measure-Object
+  ```
 
 ## Desviaciones respecto al spec
 
@@ -76,6 +80,7 @@ Dos puntos donde este plan se aparta a propósito del documento de diseño. Ambo
 - Create: `utils/fechas.ts`
 - Test: `__tests__/utils/fechas.test.ts`
 - Modify: `package.json` (bloque `devDependencies` y bloque `scripts`)
+- Modify: `tsconfig.json` (agregar `"types": ["jest"]` a `compilerOptions`)
 
 **Interfaces:**
 - Consumes: nada (primera tarea).
@@ -313,7 +318,41 @@ npm test
 
 Esperado: PASS — 3 suites de `describe`, 10 pruebas en verde.
 
-- [ ] **Paso 10: Verificar que la app sigue empaquetando**
+- [ ] **Paso 10: Cablear los tipos de Jest y declarar `@expo/vector-icons`**
+
+`npm test` pasa (Babel no comprueba tipos), pero `npx tsc --noEmit` no reconoce `describe` / `it` / `expect`. Con `moduleResolution: bundler` y sin campo `types`, TypeScript 6 no recoge los globales ambientales de `@types/jest`. Como las Tareas 2, 3, 8, 9 y 10 añaden cinco archivos de prueba más, hay que arreglarlo aquí o el error se multiplica.
+
+En `tsconfig.json`, agrega `"types"` dentro de `compilerOptions`:
+
+```json
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": ["jest"],
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
+  },
+```
+
+Aparte: el código de producción importa `@expo/vector-icons` en 7 archivos, pero **nadie lo declaró en `package.json`**. npm lo dejó anidado bajo `node_modules/expo/node_modules/`, así que Metro lo resuelve y la app funciona, pero TypeScript no lo encuentra y emite 7 errores fantasma. Las Tareas 5, 6, 7 y 11 escriben código nuevo con `Ionicons`, así que su verificación con `tsc` sería ruido inservible. Declararlo es corregir un descuido, no agregar una dependencia:
+
+```powershell
+npx expo install @expo/vector-icons
+```
+
+Verifica que el conteo de errores bajó a los 4 de la línea base:
+
+```powershell
+npx tsc --noEmit 2>&1 | Select-String "error TS"
+```
+
+Esperado: exactamente 4 errores, todos en `components/Themed.tsx` (*boilerplate* de la plantilla de Expo, ajeno a esta tarjeta). Cualquier otro error es tuyo y hay que arreglarlo.
+
+- [ ] **Paso 11: Verificar que la app sigue empaquetando**
 
 Este paso existe porque `babel.config.js` es nuevo y Metro ahora lo va a leer. Hay que confirmar que no rompió el bundle.
 
@@ -323,10 +362,10 @@ npx expo start --clear
 
 Escanea el QR con Expo Go y confirma que la app abre en los tabs sin pantalla roja. Después corta el servidor con `Ctrl+C`.
 
-- [ ] **Paso 11: Commit**
+- [ ] **Paso 12: Commit**
 
 ```powershell
-git add babel.config.js jest.config.js package.json package-lock.json utils/fechas.ts __tests__/utils/fechas.test.ts
+git add babel.config.js jest.config.js tsconfig.json package.json package-lock.json utils/fechas.ts __tests__/utils/fechas.test.ts
 git commit -m "feat: add jest infrastructure and date utilities"
 ```
 
@@ -1053,7 +1092,7 @@ En [app/(tabs)/compromisos.tsx:88-92](../../../app/(tabs)/compromisos.tsx#L88-L9
 npx tsc --noEmit
 ```
 
-Esperado: sin errores en `app/(tabs)/compromisos.tsx`.
+Esperado: ningún error en `app/(tabs)/compromisos.tsx`. El total sigue siendo 4 (los de `components/Themed.tsx`, la línea base documentada en *Global Constraints*).
 
 - [ ] **Paso 5: Verificar en el dispositivo**
 
@@ -1451,7 +1490,7 @@ export function useGuardadoModal(onCerrar: () => void) {
 npx tsc --noEmit
 ```
 
-Esperado: sin errores. (Los componentes aún no se usan en ninguna pantalla; eso es correcto en este punto.)
+Esperado: ningún error nuevo — el total sigue siendo 4 (línea base de `components/Themed.tsx`). Que los componentes aún no se usen en ninguna pantalla es correcto en este punto.
 
 - [ ] **Paso 5: Commit**
 
@@ -1698,7 +1737,7 @@ por:
 npx tsc --noEmit
 ```
 
-Esperado: sin errores.
+Esperado: ningún error nuevo — el total sigue siendo 4 (línea base de `components/Themed.tsx`).
 
 - [ ] **Paso 6: Verificar en el dispositivo**
 
@@ -1989,7 +2028,7 @@ Y junto al `<ModalDeuda .../>` que montaste en la Tarea 6:
 npx tsc --noEmit
 ```
 
-Esperado: sin errores.
+Esperado: ningún error nuevo — el total sigue siendo 4 (línea base de `components/Themed.tsx`).
 
 - [ ] **Paso 5: Verificar en el dispositivo**
 
@@ -2999,7 +3038,7 @@ npx tsc --noEmit
 npm test
 ```
 
-Esperado: `tsc` sin errores; `npm test` con todas las suites en verde.
+Esperado: `tsc` sin errores nuevos (total 4, la línea base de `components/Themed.tsx`); `npm test` con todas las suites en verde.
 
 - [ ] **Paso 10: Verificación manual completa (criterios de cierre, spec §7.3)**
 
