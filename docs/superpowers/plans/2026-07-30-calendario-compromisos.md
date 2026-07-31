@@ -50,6 +50,8 @@ Dos puntos donde este plan se aparta a propósito del documento de diseño. Ambo
 | `babel.config.js` | Config de Babel a nivel proyecto. Hoy no existe; Metro usa su default interno. Jest la necesita para transformar TS/TSX. |
 | `jest.config.js` | Config de Jest: preset `jest-expo/ios`, entorno `node`, sólo archivos `*.test.ts(x)`. |
 | `utils/fechas.ts` | Funciones puras de fecha: acotar el día del mes y validar cadenas ISO. Sin dependencias de React ni de la base de datos. |
+| `utils/numeros.ts` | `parsearMonto`: convierte lo que el usuario tecleó en un número, o `NaN` si no es un monto limpio. Existe porque `parseFloat('1,500')` devuelve `1` en silencio. |
+| `__tests__/utils/numeros.test.ts` | Pruebas de `parsearMonto`. |
 | `database/schema.ts` | `SCHEMA_SQL`, `CATEGORIAS_DEFAULT`, `CUENTA_DEFAULT`. **Sin importar `expo-sqlite`**, para que Jest pueda usarlo en Node. |
 | `__tests__/helpers/testDb.ts` | Adaptador que envuelve `better-sqlite3` y expone `getAllAsync` / `getFirstAsync` / `runAsync` con la misma forma que `expo-sqlite`. |
 | `__tests__/utils/fechas.test.ts` | Pruebas de las funciones puras de fecha. |
@@ -1532,8 +1534,91 @@ git commit -m "feat: add shared modal shell, form controls and save hook"
 ## Task 6: Crear deudas desde la interfaz
 
 **Files:**
+- Create: `utils/numeros.ts`
+- Test: `__tests__/utils/numeros.test.ts`
 - Create: `components/compromisos/ModalDeuda.tsx`
 - Modify: `app/(tabs)/compromisos.tsx` (imports, estado de modales, encabezado, montaje del modal, estilos)
+
+### Paso 0: `parsearMonto`, y por qué no basta `parseFloat`
+
+`parseFloat` se detiene en el primer carácter que no entiende y devuelve lo que llevaba: `parseFloat('1,500')` da **1**, y `parseFloat('12abc')` da **12**. Ambos son finitos y positivos, así que pasarían todas las validaciones y guardarían una deuda de $1 donde el usuario quiso $1,500 — **sin ningún aviso**. En México la coma es el separador de miles, así que teclearla es lo natural, no un caso raro.
+
+Al ser una función pura, además lleva pruebas unitarias, cosa que los modales no pueden tener.
+
+Crear `utils/numeros.ts`:
+
+```ts
+// ============================================================
+// MoneyWellness — Utilidades numéricas
+// Conversión de texto capturado por el usuario a montos.
+// ============================================================
+
+/**
+ * Convierte lo que el usuario tecleó en un monto.
+ *
+ * `parseFloat` no sirve aquí: se detiene en el primer carácter que no
+ * entiende y devuelve lo que llevaba acumulado, así que '1,500' se
+ * convierte en 1 sin avisar. En México la coma es separador de miles,
+ * de modo que se elimina antes de parsear y cualquier resto que no sea
+ * un número limpio invalida la entrada.
+ *
+ * @returns el número, o NaN si el texto no es un monto válido.
+ */
+export const parsearMonto = (texto: string): number => {
+  const limpio = texto.trim().replace(/,/g, '');
+  if (limpio === '') return NaN;
+  // Rechaza '12abc', '1.2.3', '-5', '1e5', '.', etc.
+  if (!/^\d+(\.\d+)?$/.test(limpio)) return NaN;
+  return Number(limpio);
+};
+```
+
+Crear `__tests__/utils/numeros.test.ts`:
+
+```ts
+// ============================================================
+// Pruebas — utils/numeros
+// El bug original: parseFloat('1,500') devuelve 1 en silencio y se
+// guardaba una deuda de $1 en vez de $1,500. — Tarjeta 4
+// ============================================================
+
+import { parsearMonto } from '../../utils/numeros';
+
+describe('parsearMonto', () => {
+  it('acepta un número simple', () => {
+    expect(parsearMonto('250')).toBe(250);
+    expect(parsearMonto('1500.50')).toBe(1500.5);
+  });
+
+  it('interpreta la coma como separador de miles', () => {
+    expect(parsearMonto('1,500')).toBe(1500);
+    expect(parsearMonto('1,500.50')).toBe(1500.5);
+    expect(parsearMonto('12,345,678')).toBe(12345678);
+  });
+
+  it('ignora los espacios alrededor', () => {
+    expect(parsearMonto('  250  ')).toBe(250);
+  });
+
+  it('rechaza texto con basura, donde parseFloat devolvía un número', () => {
+    expect(parsearMonto('12abc')).toBeNaN();
+    expect(parsearMonto('1.2.3')).toBeNaN();
+    expect(parsearMonto('abc')).toBeNaN();
+  });
+
+  it('rechaza la cadena vacía y los espacios en blanco', () => {
+    expect(parsearMonto('')).toBeNaN();
+    expect(parsearMonto('   ')).toBeNaN();
+  });
+
+  it('rechaza negativos y notación científica', () => {
+    expect(parsearMonto('-5')).toBeNaN();
+    expect(parsearMonto('1e5')).toBeNaN();
+  });
+});
+```
+
+Los cuatro modales de este plan usan `parsearMonto` en lugar de `parseFloat`. El campo del día del mes también, porque `parseInt('12abc')` tiene el mismo defecto; la validación `Number.isInteger` posterior se encarga de rechazar un `15.5`.
 
 **Interfaces:**
 - Consumes: `ModalBase`, `CampoTexto`, `SelectorColor`, `COLORES_COMPROMISO` (Tarea 5); `crearDeuda(data: NuevaDeudaDTO)` del store; `esFechaISOValida` de `utils/fechas` (Tarea 1); `mesVisible` (Tarea 4).
@@ -1554,6 +1639,7 @@ git commit -m "feat: add shared modal shell, form controls and save hook"
 import { useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { esFechaISOValida } from '../../utils/fechas';
+import { parsearMonto } from '../../utils/numeros';
 import { ModalBase } from './ModalBase';
 import { useGuardadoModal } from './useGuardadoModal';
 import { CampoTexto, SelectorColor, COLORES_COMPROMISO } from './CamposFormulario';
@@ -1585,9 +1671,9 @@ export function ModalDeuda({ visible, onCerrar }: ModalDeudaProps) {
   const handleGuardar = async () => {
     // Las validaciones corren antes de tocar el store: si algo está mal,
     // el modal no se cierra y el usuario no pierde lo que capturó.
-    const total = parseFloat(montoTotal);
-    const saldo = saldoPendiente.trim() === '' ? total : parseFloat(saldoPendiente);
-    const tasa = tasaInteres.trim() === '' ? 0 : parseFloat(tasaInteres);
+    const total = parsearMonto(montoTotal);
+    const saldo = saldoPendiente.trim() === '' ? total : parsearMonto(saldoPendiente);
+    const tasa = tasaInteres.trim() === '' ? 0 : parsearMonto(tasaInteres);
 
     if (!acreedor.trim()) return setError('Escribe a quién le debes');
     if (!Number.isFinite(total) || total <= 0) return setError('El monto total debe ser mayor a 0');
@@ -1815,6 +1901,7 @@ git commit -m "feat: add debt creation modal with contextual add button"
 
 import { useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
+import { parsearMonto } from '../../utils/numeros';
 import { ModalBase } from './ModalBase';
 import { useGuardadoModal } from './useGuardadoModal';
 import {
@@ -1858,8 +1945,8 @@ export function ModalPagoFijo({ visible, onCerrar }: ModalPagoFijoProps) {
   const handleCancelar = () => { limpiar(); onCerrar(); };
 
   const handleGuardar = async () => {
-    const montoNum = parseFloat(monto);
-    const diaNum = parseInt(diaDelMes, 10);
+    const montoNum = parsearMonto(monto);
+    const diaNum = parsearMonto(diaDelMes);
 
     if (!nombre.trim()) return setError('Ponle un nombre al pago fijo');
     if (!Number.isFinite(montoNum) || montoNum <= 0) return setError('El monto debe ser mayor a 0');
@@ -1944,6 +2031,7 @@ export function ModalPagoFijo({ visible, onCerrar }: ModalPagoFijoProps) {
 import { useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { esFechaISOValida } from '../../utils/fechas';
+import { parsearMonto } from '../../utils/numeros';
 import { ModalBase } from './ModalBase';
 import { useGuardadoModal } from './useGuardadoModal';
 import {
@@ -1975,7 +2063,7 @@ export function ModalGastoPlaneado({ visible, onCerrar }: ModalGastoPlaneadoProp
   const handleCancelar = () => { limpiar(); onCerrar(); };
 
   const handleGuardar = async () => {
-    const objetivo = parseFloat(montoObjetivo);
+    const objetivo = parsearMonto(montoObjetivo);
 
     if (!nombre.trim()) return setError('Ponle un nombre a tu meta');
     // > 0 además evita el NaN de (monto_ahorrado / monto_objetivo) en cargarGastosPlaneados.
@@ -2777,6 +2865,7 @@ import { useState, useEffect } from 'react';
 import { Text, StyleSheet } from 'react-native';
 import { useAppStore } from '../../store/useAppStore';
 import { Colors, Typography } from '../../constants/Theme';
+import { parsearMonto } from '../../utils/numeros';
 import { ModalBase } from './ModalBase';
 import { useGuardadoModal } from './useGuardadoModal';
 import { CampoTexto, SelectorChips, OpcionChip } from './CamposFormulario';
@@ -2818,7 +2907,7 @@ export function ModalAbono({
   const handleCancelar = () => { limpiar(); onCerrar(); };
 
   const handleGuardar = async () => {
-    const montoNum = parseFloat(monto);
+    const montoNum = parsearMonto(monto);
 
     if (!Number.isFinite(montoNum) || montoNum <= 0) return setError('El monto debe ser mayor a 0');
     if (montoNum > maximo) return setError(`El monto no puede superar ${maximo.toFixed(2)}`);
