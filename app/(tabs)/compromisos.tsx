@@ -16,6 +16,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAppStore } from '../../store/useAppStore';
 import { Colors, Typography, Spacing, Radius } from '../../constants/Theme';
 import { ModalDeuda } from '../../components/compromisos/ModalDeuda';
+import { ModalPagoFijo } from '../../components/compromisos/ModalPagoFijo';
+import { ModalGastoPlaneado } from '../../components/compromisos/ModalGastoPlaneado';
 
 // Configuración de idioma para el calendario
 LocaleConfig.locales['es'] = {
@@ -253,6 +255,8 @@ export default function CompromisosScreen() {
       </ScrollView>
 
       <ModalDeuda visible={modalActivo === 'deuda'} onCerrar={() => setModalActivo(null)} />
+      <ModalPagoFijo visible={modalActivo === 'pagoFijo'} onCerrar={() => setModalActivo(null)} />
+      <ModalGastoPlaneado visible={modalActivo === 'gastoPlaneado'} onCerrar={() => setModalActivo(null)} />
     </SafeAreaView>
   );
 }
