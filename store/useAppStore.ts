@@ -59,7 +59,9 @@ interface AppState {
   // ── Acciones: Deudas ──
   cargarDeudas: () => Promise<void>;
   crearDeuda: (data: NuevaDeudaDTO) => Promise<void>;
-  registrarPagoDeuda: (deuda_id: number, monto_pago: number) => Promise<void>;
+  // Tarjeta 4: la cuenta es nueva y obligatoria — el abono genera un egreso real
+  // y la tabla `deudas` no guarda de qué cuenta sale el dinero.
+  registrarPagoDeuda: (deuda_id: number, monto_pago: number, cuenta_id: number) => Promise<void>;
   liquidarDeuda: (id: number) => Promise<void>;
 
   // ── Acciones: Pagos Fijos ──
@@ -349,19 +351,59 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  registrarPagoDeuda: async (deuda_id, monto_pago) => {
+  registrarPagoDeuda: async (deuda_id, monto_pago, cuenta_id) => {
     try {
       const db = await getDatabase();
-      await db.runAsync(
-        `UPDATE deudas SET saldo_pendiente = MAX(0, saldo_pendiente - ?), updated_at = datetime('now') WHERE id = ?`,
-        [monto_pago, deuda_id]
-      );
+
       const deuda = await db.getFirstAsync<Deuda>(`SELECT * FROM deudas WHERE id = ?`, [deuda_id]);
-      if (deuda && deuda.saldo_pendiente === 0) {
-        await db.runAsync(`UPDATE deudas SET liquidada = 1 WHERE id = ?`, [deuda_id]);
+      if (!deuda) {
+        set({ error: 'La deuda ya no existe' });
+        return;
       }
-      await get().cargarDeudas();
+
+      // Tarjeta 4: abonar a una deuda es una salida de dinero real. La tabla
+      // `deudas` no tiene categoría, así que se imputa a "Otros Gastos" del seed.
+      const categoria_id = await resolverCategoriaEgreso(db);
+      if (!categoria_id) {
+        set({ error: 'No hay ninguna categoría de egreso disponible' });
+        return;
+      }
+
+      // Tarjeta 4: el egreso y el descuento del saldo van en una sola
+      // transacción. Si sólo cuajara el primero, al usuario le habría salido el
+      // dinero de la cuenta sin que la deuda bajara ni un peso.
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
+           VALUES (?, 'egreso', ?, ?, ?, date('now','localtime'), 'auto_commitment', ?)`,
+          [monto_pago, cuenta_id, categoria_id, `Abono a ${deuda.acreedor}`, deuda_id]
+        );
+
+        // ROUND a 2 decimales: sin él, tres abonos de 333.33 sobre 999.99 dejan un
+        // residuo de coma flotante (~1e-13) y la deuda nunca se marcaría liquidada.
+        await db.runAsync(
+          `UPDATE deudas
+              SET saldo_pendiente = MAX(0, ROUND(saldo_pendiente - ?, 2)),
+                  updated_at = datetime('now')
+            WHERE id = ?`,
+          [monto_pago, deuda_id]
+        );
+
+        const actualizada = await db.getFirstAsync<Deuda>(`SELECT * FROM deudas WHERE id = ?`, [deuda_id]);
+        if (actualizada && actualizada.saldo_pendiente <= 0) {
+          await db.runAsync(`UPDATE deudas SET liquidada = 1 WHERE id = ?`, [deuda_id]);
+        }
+      });
+
+      const now = new Date();
+      await Promise.all([
+        get().cargarDeudas(),
+        get().cargarCuentas(),
+        get().cargarTransacciones(now.getMonth() + 1, now.getFullYear()),
+        get().cargarResumenMes(now.getMonth() + 1, now.getFullYear()),
+      ]);
     } catch (e) {
+      console.error('registrarPagoDeuda', e);
       set({ error: 'Error al registrar pago de deuda' });
     }
   },
