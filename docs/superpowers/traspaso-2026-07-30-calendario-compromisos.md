@@ -106,17 +106,19 @@ El cambio en sí es correcto: `ColorSchemeName` de React Native es `'light' | 'd
 
 **Ningún subagente puede escanear el QR de Expo Go.** En cada tarea sustituí ese paso por `npx expo export --platform ios`, que prueba que Metro sigue empaquetando — pero *no* que la app se vea bien.
 
-Estos son los siete criterios de cierre del spec §7.3. Los cuatro primeros ya se pueden probar hoy:
+Los siete criterios de cierre del spec §7.3:
 
-1. ✅ *Probable ahora* — un pago fijo con día 31 muestra su punto el 28 de febrero.
-2. ✅ *Probable ahora* — al cambiar de mes en el calendario, los puntos se actualizan.
-3. ✅ *Probable ahora* — tras ir al dashboard, hacer *pull-to-refresh* y volver a Compromisos, el calendario mantiene el mes correcto.
+1. **✅ VERIFICADO EN IPHONE (2026-07-30)** — un pago fijo de día 31 muestra su punto el **28** en febrero 2027 y el **30** en abril 2027. También se comprobó la tarjeta del evento al tocar el día y el listado en la sub-vista *Fijos*.
+2. **✅ VERIFICADO EN IPHONE** — al cambiar de mes con las flechas, los puntos se actualizan.
+3. **✅ VERIFICADO EN IPHONE** — tras ir al dashboard, hacer *pull-to-refresh* y volver a Compromisos, el calendario mantiene el mes **y su punto**.
 4. ⏳ Requiere la Tarea 6 — crear una deuda con monto total 0 es rechazado.
 5. ⏳ Requiere la Tarea 11 — marcar un pago fijo genera el egreso en Historial y baja el saldo.
 6. ⏳ Requiere la Tarea 11 — abonar a una deuda hasta 0 la marca liquidada.
 7. ⏳ Requiere la Tarea 11 — ahorrar sube la barra y **no** genera transacción.
 
-Para los tres primeros necesitas crear un pago fijo a mano en la base, porque los modales de creación llegan en la Tarea 6. Vale la pena hacerlo: son justo el bug que motivó la tarjeta.
+Además se verificó en dispositivo: los cinco tabs abren sin pantalla roja (valida el `babel.config.js` nuevo de la Tarea 1) y la terminal de Metro no imprimió ningún `console.error` de `cargarEventosCalendario`. Ese último punto cierra el hueco que las pruebas unitarias no cubren: **corren contra `better-sqlite3`, no contra `expo-sqlite` real**, así que ésta fue la primera ejecución del código modificado contra la base de verdad.
+
+Los criterios 1-3 se probaron sembrando temporalmente un pago fijo de día 31 en `app/_layout.tsx` (los modales de creación llegan en la Tarea 6). La siembra y su borrado ya se revirtieron; el árbol quedó limpio y la fila de prueba se eliminó de la base del teléfono.
 
 ---
 
