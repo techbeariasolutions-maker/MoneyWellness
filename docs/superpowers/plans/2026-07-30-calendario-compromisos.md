@@ -18,7 +18,7 @@
 - **Plataforma objetivo:** iOS exclusivamente, probado con Expo Go en iPhone.
 - **Tema:** modo oscuro forzado. Todo estilo nuevo usa `Colors`, `Spacing`, `Radius`, `Typography` y `Shadows` de [constants/Theme.ts](../../../constants/Theme.ts). Nada de colores literales fuera de las constantes de paleta declaradas en este plan.
 - **Regla de arquitectura (HANDOVER.md §4):** los componentes de UI **solo** hablan con Zustand, nunca con SQLite directamente.
-- **Archivos compartidos:** `store/useAppStore.ts` y `database/db.ts` los toca también Alan (Tarjeta 2, en *Code Review*). Todo cambio en ellos es **aditivo** y lleva un comentario en español que explica su motivo, precedido de `Tarjeta 4:`.
+- **Archivos compartidos:** `store/useAppStore.ts` y `database/db.ts` los toca también Alan (Tarjeta 2, en *Code Review*). Todo cambio en ellos es **aditivo** y lleva un comentario en español que explica su motivo y contiene la marca `Tarjeta 4`, para que Alan pueda encontrar con un `grep` todo lo que llegó de esta tarjeta. Se usan las dos formas indistintamente: `// Tarjeta 4: <motivo>` cuando el comentario abre el bloque, y `<motivo>. — Tarjeta 4` cuando cierra un banner de encabezado.
 - **Rama:** `feature/calendario-compromisos`. Un commit por tarea.
 - **date-fns 4.4.0** ya está instalado; no agregar otra librería de fechas.
 - **Sin dependencias nuevas de producción.** Todo lo que se instala en este plan va a `devDependencies`. Única excepción, justificada en la Tarea 1: declarar `@expo/vector-icons`, que el código de producción ya importa en 7 archivos pero que nadie había puesto en `package.json`.
