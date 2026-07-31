@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { esFechaISOValida } from '../../utils/fechas';
+import { parsearMonto } from '../../utils/numeros';
 import { ModalBase } from './ModalBase';
 import { useGuardadoModal } from './useGuardadoModal';
 import { CampoTexto, SelectorColor, COLORES_COMPROMISO } from './CamposFormulario';
@@ -37,9 +38,9 @@ export function ModalDeuda({ visible, onCerrar }: ModalDeudaProps) {
   const handleGuardar = async () => {
     // Las validaciones corren antes de tocar el store: si algo está mal,
     // el modal no se cierra y el usuario no pierde lo que capturó.
-    const total = parseFloat(montoTotal);
-    const saldo = saldoPendiente.trim() === '' ? total : parseFloat(saldoPendiente);
-    const tasa = tasaInteres.trim() === '' ? 0 : parseFloat(tasaInteres);
+    const total = parsearMonto(montoTotal);
+    const saldo = saldoPendiente.trim() === '' ? total : parsearMonto(saldoPendiente);
+    const tasa = tasaInteres.trim() === '' ? 0 : parsearMonto(tasaInteres);
 
     if (!acreedor.trim()) return setError('Escribe a quién le debes');
     if (!Number.isFinite(total) || total <= 0) return setError('El monto total debe ser mayor a 0');
