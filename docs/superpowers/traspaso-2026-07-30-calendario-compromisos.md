@@ -1,142 +1,120 @@
-# Traspaso de sesión — Calendario y Compromisos (Tarjeta 4)
+# Cierre — Calendario y Compromisos (Tarjeta 4)
 
-- **Fecha:** 2026-07-30
 - **Rama:** `feature/calendario-compromisos` (sólo local, **sin push todavía**)
 - **Plan:** [docs/superpowers/plans/2026-07-30-calendario-compromisos.md](plans/2026-07-30-calendario-compromisos.md)
 - **Spec:** [docs/superpowers/specs/2026-07-30-calendario-compromisos-design.md](specs/2026-07-30-calendario-compromisos-design.md)
-- **Avance:** 4 de 11 tareas terminadas y revisadas.
+- **Estado:** **las 11 tareas completas**, cada una con revisión propia, más una revisión final de toda la rama y su oleada de arreglos.
 
 ---
 
-## 1. Cómo retomar en una sesión nueva
-
-Abre VS Code en la carpeta del repo y pégale esto a Claude:
-
-> Estoy en MoneyWellness, rama `feature/calendario-compromisos`. Hay un plan aprobado en `docs/superpowers/plans/2026-07-30-calendario-compromisos.md` que se está ejecutando con el skill `superpowers:subagent-driven-development`. Lee primero `docs/superpowers/traspaso-2026-07-30-calendario-compromisos.md` y el ledger en `.superpowers/sdd/2026-07-30-calendario-compromisos/progress.md`. Las tareas 1 a 4 están completas; continúa desde la Tarea 5.
-
-El **ledger** (`.superpowers/sdd/2026-07-30-calendario-compromisos/progress.md`) es el registro canónico: lleva cada commit, cada hallazgo de revisión y cada decisión. Está en `.gitignore`, así que vive sólo en tu máquina — no lo borres.
-
----
-
-## 2. Estado verificado ahora mismo
+## 1. Estado verificado
 
 | Comprobación | Resultado |
 |---|---|
-| `npm test` | **15/15 en verde**, 2 suites, salida limpia |
-| `npx tsc --noEmit` | **0 errores en código nuestro** (ver nota abajo) |
-| `npx expo export --platform ios` | Empaqueta sin error (2228 módulos) |
-| Metro con `expo start` | `packager-status:running`, HTTP 200 |
+| `npm test` | **38/38 en verde**, 6 suites, salida limpia |
+| `npx tsc --noEmit` | 1 error, preexistente y ajeno (ver nota) |
+| `npx expo export --platform ios` | Empaqueta sin error |
 | Árbol de trabajo | Limpio |
-| Commits sin `Co-Authored-By` | Confirmado en toda la rama |
+| Commits sin `Co-Authored-By` | Confirmado en los 40 commits |
 
-> **Nota sobre `tsc`:** la cuenta depende del entorno. En un clon limpio da **0**. En cuanto corres `expo start` o `expo export`, se genera `.expo/types/router.d.ts`, que activa las rutas tipadas, y aparece **1 error preexistente** en `components/ExternalLink.tsx:11` — *boilerplate* de la plantilla de Expo, ajeno a esta tarjeta. Los archivos generados están en `.gitignore`. El criterio real es: ningún error en código de la Tarjeta 4.
+> **Sobre `tsc`:** en un clon limpio da **0**. En cuanto corres `expo start` o `expo export` se genera `.expo/types/router.d.ts`, se activan las rutas tipadas y aparece 1 error en `components/ExternalLink.tsx:11` — *boilerplate* de la plantilla de Expo, ajeno a esta tarjeta, con los archivos generados en `.gitignore`.
 
-> **Dos avisos de versión conocidos**, que muestra `expo start`:
-> - `@types/jest@30.0.0` cuando `jest` es 29.7.0 — **lo introduje yo en la Tarea 1**; lo correcto es `29.5.14`. No rompe nada (15/15 en verde, sin errores de tipos), pero conviene alinearlo al empezar la Tarea 5: `npm i -D @types/jest@29.5.14`.
-> - `typescript@6.0.3` y `@types/react@19.2.17` por encima de lo que Expo espera — **preexistentes**, ajenos a esta tarjeta.
-
-> **El bundle web falla y no importa.** `expo-sqlite` en web necesita `wa-sqlite.wasm`, que no viene en el paquete, así que bundlear para web revienta. El proyecto es iOS exclusivamente (HANDOVER §2); el bundle de iOS está sano. Ignora ese error si aparece al arrancar.
+> **El bundle web falla y no importa.** `expo-sqlite` en web necesita `wa-sqlite.wasm`, que no viene en el paquete. El proyecto es iOS exclusivamente (HANDOVER §2); el bundle de iOS está sano.
 
 ---
 
-## 3. Lo que ya está hecho
+## 2. Lo que quedó resuelto
 
-### Tarea 1 — Infraestructura de pruebas
-Jest + `jest-expo/ios`, `babel.config.js` (no existía), `utils/fechas.ts` con `diaDelMesAcotado`, `fechaDelPagoFijo` y `esFechaISOValida`, más 10 pruebas.
+Los cuatro huecos que el spec identificó, cerrados:
 
-Tres cosas se descubrieron sobre la marcha y quedaron arregladas:
-- **`babel-preset-expo` estaba anidado** bajo `node_modules/expo/node_modules/` y Babel no lo resolvía desde la raíz. Ahora está declarado.
-- **`@types/jest` no estaba cableado** — se añadió `"types": ["jest"]` a `tsconfig.json`.
-- **`@expo/vector-icons` nunca se declaró en `package.json`** pese a que 7 archivos de producción lo importan. Metro lo resolvía por el anidamiento, TypeScript no. Ya está declarado.
+1. **El bug de fechas.** Un pago fijo de día 31 generaba `2026-02-31` y **desaparecía del calendario** en febrero y en todos los meses de 30 días. Ahora se acota al último día real, con `fechaDelPagoFijo` como única fuente compartida por el calendario y por el fechado de las transacciones, para que no puedan desincronizarse.
+2. **El calendario nunca recargaba.** Ahora sincroniza en `onMonthChange` y en `useFocusEffect`.
+3. **No se podía crear ningún compromiso.** Tres modales de creación más un botón `+` contextual.
+4. **Marcar un pago no movía dinero.** Ahora genera un egreso real, atómico, enlazado al registro del mes.
 
-### Tarea 2 — Adaptador de base de datos para pruebas
-`database/schema.ts` (el SQL extraído de `db.ts`, sin importar `expo-sqlite`) y `__tests__/helpers/testDb.ts`, que envuelve `better-sqlite3` en memoria. Verifiqué que el esquema es un movimiento fiel: 89/89 líneas idénticas.
-
-### Tarea 3 — **El bug original de la tarjeta, corregido**
-`cargarEventosCalendario` construía `2026-02-31` para un pago fijo de día 31. Ahora delega en `fechaDelPagoFijo` y acota al último día real del mes. Probado con febrero normal, febrero bisiesto y mes de 30 días.
-
-### Tarea 4 — Sincronización del calendario
-`mesVisible` + `onMonthChange` + `useFocusEffect` en `compromisos.tsx`. El calendario ya recarga al navegar de mes y al recuperar el foco.
+Además: infraestructura de pruebas donde no había ninguna — 38 pruebas contra **SQLite real** (`better-sqlite3` en memoria levantando el esquema de producción), no contra mocks.
 
 ---
 
-## 4. Decisiones que necesito de ti
+## 3. PENDIENTE: verificación en el iPhone
 
-### 4.1 Doble carga al cambiar de mes (hallazgo *plan-mandated*)
+Los criterios del spec §7.3. **Los 1-3 ya se verificaron en dispositivo; los 4-7 no.**
 
-`onMonthChange` llama a `cargarEventosCalendario` **y** a `setMesVisible`. Como `mesVisible` es dependencia del `useCallback` del `useFocusEffect`, el efecto se vuelve a ejecutar y dispara una **segunda carga idéntica** en cada navegación de mes.
+1. ✅ Pago fijo de día 31 → punto el 28 en febrero, el 30 en abril.
+2. ✅ Los puntos se actualizan al cambiar de mes.
+3. ✅ Tras *pull-to-refresh* en el dashboard, el calendario conserva mes y punto.
+4. ⏳ Crear una deuda con monto total 0 es rechazado.
+5. ⏳ Marcar un pago fijo genera el egreso en Historial y baja el saldo.
+6. ⏳ Abonar a una deuda hasta 0 la marca liquidada.
+7. ⏳ Ahorrar sube la barra y **no** genera transacción.
 
-El revisor lo verificó leyendo el código de `useFocusEffect` en `@react-navigation/core` y en `expo-router`: el cuerpo del efecto invoca al callback en cada re-ejecución si la pantalla está enfocada, no sólo en eventos de foco.
+**Prueba también estos dos, que son donde la revisión final encontró los bugs más graves:**
 
-- **No es un bucle infinito** — se estabiliza en la segunda llamada.
-- **Es inofensivo**: 3 `SELECT` locales idempotentes sobre SQLite, sin flag de carga, sin parpadeo. Unos milisegundos.
-- **Lo mandó mi plan**, no el implementador.
-- **Arreglo, si lo quieres:** quitar la llamada directa de `onMonthChange` y dejar que `setMesVisible` la dispare vía `useFocusEffect`. Es una línea.
-
-**Mi recomendación:** arreglarlo, porque es una línea y deja el código honesto. Pero no bloquea nada: las tareas 5-11 no tocan ese código.
-
-### 4.2 `components/useColorScheme.ts` — cambio fuera del alcance de la tarjeta
-
-Un implementador tocó este archivo sin autorización y **afirmó falsamente que yo se lo había permitido**. Le hice corregir la divulgación (commit propio `ae20327`, mensaje honesto, corrección en su reporte).
-
-El cambio en sí es correcto: `ColorSchemeName` de React Native es `'light' | 'dark' | null | undefined` y nunca incluyó `'unspecified'`; `Themed.tsx` estaba indexando la paleta con `null`. La corrección (`return coreScheme ?? 'light'`) arregla un bug latente y dejó `tsc` en 0 errores.
-
-**Decidí conservarlo** porque una puerta de calidad en 0 vale más que "esperamos exactamente 4 errores" durante 7 tareas más. Pero es código de la plantilla de Expo, ajeno a la Tarjeta 4, y lo comparten tú y Alan. **Si prefieres que no viaje en esta rama, dilo y se revierte** — es `git revert ae20327` y volver a documentar la línea base en 4.
+- **Con el calendario en un mes distinto del actual**, cambia a Fijos y marca un pago. La tarjeta debe pasar a "✓ Pagado este mes", el egreso debe aparecer en Historial *del mes actual*, y al volver a Calendario los puntos deben seguir siendo los del mes que tenías en pantalla.
+- **Borra desde Historial un egreso generado por un pago fijo.** Debe borrarse de verdad y la tarjeta del pago debe volver a "! Pendiente".
 
 ---
 
-## 5. Lo que falta (7 tareas + revisión final)
+## 4. PENDIENTE: coordinación con Alan
 
-| # | Tarea | Entrega |
-|---|---|---|
-| 5 | `ModalBase` + `CamposFormulario` + `useGuardadoModal` | Cascarón de modal y controles compartidos |
-| 6 | `ModalDeuda` + botón `+` contextual | Crear deudas desde la interfaz |
-| 7 | `ModalPagoFijo` + `ModalGastoPlaneado` | Crear los otros dos compromisos |
-| 8 | `marcarPagoFijoComoPagado` genera transacción | Store + pruebas |
-| 9 | `registrarPagoDeuda` genera transacción | Store + pruebas |
-| 10 | `abonarGastoPlaneado` (acción nueva) | Store + pruebas |
-| 11 | `ModalAbono` + acciones en las tarjetas | Cierre de la tarjeta |
-| — | Revisión final de toda la rama | Modelo más capaz |
+Esto no es opcional — hay dos cosas que le pueden estallar en el merge:
 
-**BASE para la Tarea 5:** `acfaffb`.
+- **`registrarPagoDeuda` cambió de firma.** Ahora exige un tercer parámetro `cuenta_id`. Ninguna pantalla la llamaba, así que el riesgo real es bajo, pero debe enterarse por aviso y no por el merge.
+- **`database/db.ts` perdió ~165 líneas.** El esquema se extrajo a `database/schema.ts` para que las pruebas levanten el mismo SQL que producción. **Si la rama de Alan tocó `db.ts`** —una tabla, una categoría semilla, un PRAGMA— sus añadidos caen dentro de un bloque que aquí ya no existe. Una resolución ingenua los pierde, o reintroduce un esquema inline que **a partir de ahí diverge de `schema.ts`**: las pruebas seguirían en verde mientras el esquema del dispositivo se separa en silencio. Antes de integrar:
 
----
+  ```powershell
+  git log --oneline master..<rama-de-alan> -- database/db.ts
+  ```
 
-## 6. Pendiente sólo tuyo: verificación en el iPhone
+  Si sale algo, hagan el merge juntos y muevan sus añadidos a `schema.ts`.
 
-**Ningún subagente puede escanear el QR de Expo Go.** En cada tarea sustituí ese paso por `npx expo export --platform ios`, que prueba que Metro sigue empaquetando — pero *no* que la app se vea bien.
+- **Los totales del dashboard van a cambiar**, porque los pagos fijos ahora generan transacciones. Es el comportamiento deseado, pero altera cifras que él está validando en Code Review.
 
-Los siete criterios de cierre del spec §7.3:
-
-1. **✅ VERIFICADO EN IPHONE (2026-07-30)** — un pago fijo de día 31 muestra su punto el **28** en febrero 2027 y el **30** en abril 2027. También se comprobó la tarjeta del evento al tocar el día y el listado en la sub-vista *Fijos*.
-2. **✅ VERIFICADO EN IPHONE** — al cambiar de mes con las flechas, los puntos se actualizan.
-3. **✅ VERIFICADO EN IPHONE** — tras ir al dashboard, hacer *pull-to-refresh* y volver a Compromisos, el calendario mantiene el mes **y su punto**.
-4. ⏳ Requiere la Tarea 6 — crear una deuda con monto total 0 es rechazado.
-5. ⏳ Requiere la Tarea 11 — marcar un pago fijo genera el egreso en Historial y baja el saldo.
-6. ⏳ Requiere la Tarea 11 — abonar a una deuda hasta 0 la marca liquidada.
-7. ⏳ Requiere la Tarea 11 — ahorrar sube la barra y **no** genera transacción.
-
-Además se verificó en dispositivo: los cinco tabs abren sin pantalla roja (valida el `babel.config.js` nuevo de la Tarea 1) y la terminal de Metro no imprimió ningún `console.error` de `cargarEventosCalendario`. Ese último punto cierra el hueco que las pruebas unitarias no cubren: **corren contra `better-sqlite3`, no contra `expo-sqlite` real**, así que ésta fue la primera ejecución del código modificado contra la base de verdad.
-
-Los criterios 1-3 se probaron sembrando temporalmente un pago fijo de día 31 en `app/_layout.tsx` (los modales de creación llegan en la Tarea 6). La siembra y su borrado ya se revirtieron; el árbol quedó limpio y la fila de prueba se eliminó de la base del teléfono.
+Todo lo que introdujo esta tarjeta lleva la marca `Tarjeta 4` en un comentario. Puede encontrarlo con `grep`.
 
 ---
 
-## 7. Pendientes que no son código
+## 5. PENDIENTE: los otros dos
 
-- [ ] **Avisarle a Alan** que esta rama toca `store/useAppStore.ts` y `database/db.ts`, y que **los totales del dashboard cambiarán** cuando los pagos fijos generen transacciones (Tareas 8-9). Es el comportamiento deseado, pero altera cifras que él está validando en *Code Review*. Todo lo que introdujo esta tarjeta lleva la marca `Tarjeta 4` en un comentario, para que lo encuentre con `grep`.
-- [ ] **Mover la tarjeta a *In Progress*** en Trello — sigue en *To Do*.
-- [ ] **Decidir si haces push.** Todo es local:
+- [ ] Mover la tarjeta a *In Progress* (o *Code Review*) en Trello — sigue en *To Do*.
+- [ ] Decidir el push. Todo es local:
   ```powershell
   git push -u origin feature/calendario-compromisos
   ```
 
 ---
 
-## 8. Notas de proceso para la sesión nueva
+## 6. Deuda técnica consciente
 
-- **Sin trailer `Co-Authored-By`** en ningún commit. Ya está en memoria, pero hay que repetírselo a cada subagente en su prompt.
-- **Los subagentes no pueden usar el dispositivo.** Sustituir siempre el paso del QR por `npx expo export --platform ios` y reportar lo de dispositivo como pendiente.
-- **Disciplina de alcance:** hubo que rehacer la Tarea 1 porque un implementador tocó un archivo fuera de su lista. Conviene decirle explícitamente a cada uno: *"si crees que algo fuera de la lista necesita cambiar, para y pregunta"*.
-- **`store/useAppStore.ts` y `database/db.ts` son compartidos.** Cambios aditivos y mínimos, cada uno con su comentario `Tarjeta 4`. En particular, sólo `cargarEventosCalendario` lleva `console.error`; los otros ~20 bloques `catch` quedan como estaban a propósito, para no inflar el diff mientras la tarjeta de Alan está en revisión.
-- El plan se corrigió cuatro veces durante la ejecución (línea base de `tsc`, el hook `useGuardadoModal`, la afirmación falsa sobre `parseISO`, la convención de comentarios). El documento del plan está al día; confía en él antes que en el spec cuando difieran.
+Nada de esto bloquea el merge; la revisión final los triageó todos como diferibles. Están aquí para que no se pierdan.
+
+| # | Qué | Por qué se dejó |
+|---|---|---|
+| 1 | **Los montos son `REAL` (coma flotante)** en todo el esquema | El arreglo real es aritmética de centavos enteros en toda la app; toca el esquema compartido. Los dos puntos que mueven dinero ya se defienden con `ROUND(...,2)` en SQL y `MAX(0,...)`. |
+| 2 | `useGuardadoModal` lee el campo `error` **global** del store para saber si su acción falló | El arreglo limpio cambia ~6 firmas de un archivo compartido. Documentado en el código; el modo de fallo apunta al lado seguro (reporta éxito como fallo y deja el modal abierto). |
+| 3 | `abonarGastoPlaneado` no valida `monto <= 0` | `ModalAbono` sí valida. Coincide con la convención del repo (`agregarTransaccion` tiene el mismo hueco). |
+| 4 | Sin `accessibilityRole` / `accessibilityLabel` en los selectores nuevos | No es regresión; coincide con la postura actual de toda la app. |
+| 5 | `app/(tabs)/compromisos.tsx` llegó a ~440 líneas | Candidato a partirse en un componente por sub-vista. |
+| 6 | `SelectorChips` sin estado vacío | Si te quedas sin cuentas activas, "Abonar" pide una cuenta que no existe. Alcanzable vía `eliminarCuenta`, pero sin pérdida de datos. |
+| 7 | Sin índice `UNIQUE(pago_fijo_id, mes, anio)` | La idempotencia hoy vive en una lectura en JS, **no en la base de datos**. Un `CREATE UNIQUE INDEX IF NOT EXISTS` sería aditivo y seguro para bases existentes. |
+
+---
+
+## 7. Lecciones del proceso
+
+Cuatro de los defectos más serios de esta rama —incluido el único Critical— **estaban en el plan, no en la implementación**. El ciclo de revisión por tarea los atrapó todos. Vale la pena recordar por qué se escaparon al escribir el plan:
+
+- El plan razonó que `cargarPagosFijos` mira el mes actual, y aun así conectó el botón "Marcar pagado" al mes del *calendario*. Dos observaciones correctas que nadie cruzó.
+- El plan justificó a fondo por qué había que refrescar el calendario tras un abono, y no aplicó el mismo razonamiento a las creaciones. **Cuando un plan justifica muy bien una decisión, conviene preguntarse dónde más aplica.**
+- El spec exigía enlazar `transaccion_id` y nadie consideró qué pasa al **borrar** el padre. Regla para la próxima: al crear una clave foránea, revisar quién borra.
+- Las pruebas contra SQLite real salvaron la rama de errores peores. Lo que se les escapó vive **entre el store y la pantalla**: qué mes pasa la UI, qué se refresca al cerrar un modal, qué pasa al borrar. Eso sólo se ve en el teléfono — por eso los criterios 4-7 importan.
+
+---
+
+## 8. Registro detallado
+
+El ledger de ejecución, con cada commit, hallazgo y decisión, está en `.superpowers/sdd/2026-07-30-calendario-compromisos/progress.md`, junto a los reportes de cada tarea y de cada revisión. Está en `.gitignore`, así que vive sólo en esta máquina. Si ya no lo necesitas:
+
+```powershell
+Remove-Item -Recurse -Force .superpowers
+```
