@@ -2937,10 +2937,17 @@ interface ModalAbonoProps {
   onCerrar: () => void;
   /** cuentaId llega null cuando pedirCuenta es false. */
   onConfirmar: (monto: number, cuentaId: number | null) => Promise<void>;
+  /**
+   * Se ejecuta SÓLO si el guardado tuvo éxito, ya fuera del control de errores.
+   * Aquí van los refrescos accesorios: si fallaran dentro de `onConfirmar`,
+   * ensuciarían el campo `error` del store y el modal reportaría como fallido
+   * un movimiento de dinero que sí ocurrió.
+   */
+  onExito?: () => void;
 }
 
 export function ModalAbono({
-  visible, titulo, descripcion, maximo, pedirCuenta, onCerrar, onConfirmar,
+  visible, titulo, descripcion, maximo, pedirCuenta, onCerrar, onConfirmar, onExito,
 }: ModalAbonoProps) {
   const cuentas = useAppStore(estado => estado.cuentas);
   const { guardando, error, setError, guardar } = useGuardadoModal(onCerrar);
@@ -2969,7 +2976,10 @@ export function ModalAbono({
     if (pedirCuenta && !cuentaId) return setError('Elige la cuenta de la que sale el dinero');
 
     const guardado = await guardar(() => onConfirmar(montoNum, pedirCuenta ? cuentaId : null));
-    if (guardado) limpiar();
+    if (guardado) {
+      limpiar();
+      onExito?.();
+    }
   };
 
   return (
@@ -3022,7 +3032,7 @@ Amplía el destructuring del store para traer las tres acciones:
   const {
     eventosCalendario, deudas, pagosFijos, gastosPlaneados,
     cargarEventosCalendario, registrarPagoDeuda,
-    marcarPagoFijoComoPagado, abonarGastoPlaneado
+    marcarPagoFijoComoPagado, abonarGastoPlaneado, limpiarError
   } = useAppStore();
 ```
 
@@ -3047,7 +3057,18 @@ Después de `abrirCreacion`, agrega:
         { text: 'Cancelar', style: 'cancel' },
         {
           text: 'Registrar',
-          onPress: () => marcarPagoFijoComoPagado(pagoFijoId, mesVisible.mes, mesVisible.anio),
+          onPress: async () => {
+            // Sin esto el fallo sería mudo: esta ruta no tiene modal donde
+            // mostrar el error, y marcarPagoFijoComoPagado sí puede fallar
+            // (por ejemplo, si no queda ninguna cuenta activa).
+            limpiarError();
+            await marcarPagoFijoComoPagado(pagoFijoId, mesVisible.mes, mesVisible.anio);
+            const errorDelStore = useAppStore.getState().error;
+            if (errorDelStore) {
+              Alert.alert('No se pudo registrar el pago', errorDelStore);
+              limpiarError();
+            }
+          },
         },
       ]
     );
@@ -3170,14 +3191,18 @@ Junto a los otros modales, antes de `</SafeAreaView>`:
         pedirCuenta
         onCerrar={() => setDeudaEnAbono(null)}
         onConfirmar={async (monto, cuentaId) => {
+          // La comprobación es sólo para estrechar los tipos: onConfirmar no
+          // se invoca con el modal cerrado. NO es una ruta de error real.
           if (!deudaEnAbono || cuentaId === null) return;
           await registrarPagoDeuda(deudaEnAbono.id, monto, cuentaId);
-          // Liquidar una deuda le quita su punto al calendario, pero el store
-          // no sabe qué mes está a la vista. El modal se dibuja en sitio, sin
-          // cambio de foco, así que useFocusEffect no se dispara: sin esta
-          // recarga el punto se quedaría obsoleto hasta salir y volver.
-          await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
         }}
+        // Liquidar una deuda le quita su punto al calendario, pero el store no
+        // sabe qué mes está a la vista, y el modal se dibuja en sitio, sin
+        // cambio de foco, así que useFocusEffect no se dispara. Va en onExito y
+        // no en onConfirmar: si fallara ahí dentro dejaría su mensaje en el
+        // campo `error` del store y el modal daría por fallido un abono que sí
+        // se cobró, invitando al usuario a repetirlo.
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
       />
 
       <ModalAbono
@@ -3188,13 +3213,12 @@ Junto a los otros modales, antes de `</SafeAreaView>`:
         pedirCuenta={false}
         onCerrar={() => setGastoEnAhorro(null)}
         onConfirmar={async (monto) => {
-          if (!gastoEnAhorro) return;
+          if (!gastoEnAhorro) return; // sólo estrecha tipos, no es ruta de error
           await abonarGastoPlaneado(gastoEnAhorro.id, monto);
-          // Alcanzar la meta cambia el estado del evento en el calendario
-          // (de Pendiente a Pagado). Misma razón que arriba: sin cambio de
-          // foco, hay que recargar a mano.
-          await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
         }}
+        // Alcanzar la meta cambia el estado del evento en el calendario.
+        // Misma razón que arriba para que viva en onExito.
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
       />
 ```
 
