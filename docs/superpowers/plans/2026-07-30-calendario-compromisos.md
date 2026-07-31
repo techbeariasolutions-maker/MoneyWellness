@@ -3172,6 +3172,11 @@ Junto a los otros modales, antes de `</SafeAreaView>`:
         onConfirmar={async (monto, cuentaId) => {
           if (!deudaEnAbono || cuentaId === null) return;
           await registrarPagoDeuda(deudaEnAbono.id, monto, cuentaId);
+          // Liquidar una deuda le quita su punto al calendario, pero el store
+          // no sabe qué mes está a la vista. El modal se dibuja en sitio, sin
+          // cambio de foco, así que useFocusEffect no se dispara: sin esta
+          // recarga el punto se quedaría obsoleto hasta salir y volver.
+          await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
         }}
       />
 
@@ -3185,6 +3190,10 @@ Junto a los otros modales, antes de `</SafeAreaView>`:
         onConfirmar={async (monto) => {
           if (!gastoEnAhorro) return;
           await abonarGastoPlaneado(gastoEnAhorro.id, monto);
+          // Alcanzar la meta cambia el estado del evento en el calendario
+          // (de Pendiente a Pagado). Misma razón que arriba: sin cambio de
+          // foco, hay que recargar a mano.
+          await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
         }}
       />
 ```
