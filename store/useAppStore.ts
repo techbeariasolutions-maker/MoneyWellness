@@ -72,6 +72,8 @@ interface AppState {
   // ── Acciones: Gastos Planeados ──
   cargarGastosPlaneados: () => Promise<void>;
   crearGastoPlaneado: (data: NuevoGastoPlaneadoDTO) => Promise<void>;
+  // Tarjeta 4: apartar dinero para una meta. NO genera transacción.
+  abonarGastoPlaneado: (gasto_id: number, monto: number) => Promise<void>;
 
   // ── Acciones: Reportes ──
   cargarResumenMes: (mes: number, anio: number) => Promise<void>;
@@ -562,6 +564,43 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().cargarGastosPlaneados();
     } catch (e) {
       set({ error: 'Error al crear gasto planeado' });
+    }
+  },
+
+  abonarGastoPlaneado: async (gasto_id, monto) => {
+    try {
+      const db = await getDatabase();
+
+      const gasto = await db.getFirstAsync<GastoPlaneado>(
+        `SELECT * FROM gastos_planeados WHERE id = ?`, [gasto_id]
+      );
+      if (!gasto) {
+        set({ error: 'El gasto planeado ya no existe' });
+        return;
+      }
+
+      // Tarjeta 4 — excepción deliberada: ahorrar NO genera transacción. El dinero
+      // no sale del patrimonio del usuario, sólo se aparta. Registrarlo como egreso
+      // haría que el balance bajara por ahorrar, lo contrario de lo que buscamos.
+      // Se acota al objetivo para que porcentaje_avance nunca pase de 100 y la
+      // barra de progreso no se dibuje con un width mayor al 100%.
+      const nuevoAhorro = Math.min(
+        Math.round((gasto.monto_ahorrado + monto) * 100) / 100,
+        gasto.monto_objetivo
+      );
+      const completado = nuevoAhorro >= gasto.monto_objetivo ? 1 : 0;
+
+      await db.runAsync(
+        `UPDATE gastos_planeados
+            SET monto_ahorrado = ?, completado = ?, updated_at = datetime('now')
+          WHERE id = ?`,
+        [nuevoAhorro, completado, gasto_id]
+      );
+
+      await get().cargarGastosPlaneados();
+    } catch (e) {
+      console.error('abonarGastoPlaneado', e);
+      set({ error: 'Error al registrar el ahorro' });
     }
   },
 
