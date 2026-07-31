@@ -111,7 +111,13 @@ export default function CompromisosScreen() {
             if (errorDelStore) {
               Alert.alert('No se pudo registrar el pago', errorDelStore);
               limpiarError();
+              return;
             }
+            // La acción recarga el calendario con el mes en que se escribió el
+            // pago (el actual). Si el usuario tenía el calendario en otro mes,
+            // eso le dejaría los puntos equivocados: hay que devolver los del
+            // mes visible. Mismo patrón `onExito` que usan los cuatro modales.
+            await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
           },
         },
       ]
