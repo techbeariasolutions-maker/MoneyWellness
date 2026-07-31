@@ -3,17 +3,18 @@
 // Calendario global y gestión de deudas, pagos fijos y planes
 // ============================================================
 
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  SafeAreaView, Dimensions
+  SafeAreaView
 } from 'react-native';
-import { Calendar, LocaleConfig } from 'react-native-calendars';
+import { useFocusEffect } from 'expo-router';
+import { Calendar, LocaleConfig, DateData } from 'react-native-calendars';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppStore } from '../../store/useAppStore';
-import { Colors, Typography, Spacing, Radius, Shadows } from '../../constants/Theme';
+import { Colors, Typography, Spacing, Radius } from '../../constants/Theme';
 
 // Configuración de idioma para el calendario
 LocaleConfig.locales['es'] = {
@@ -34,7 +35,27 @@ export default function CompromisosScreen() {
   const [tabActual, setTabActual] = useState<TabCompromiso>('calendario');
   const [fechaSeleccionada, setFechaSeleccionada] = useState(format(new Date(), 'yyyy-MM-dd'));
 
-  const { eventosCalendario, deudas, pagosFijos, gastosPlaneados } = useAppStore();
+  // Mes que el usuario tiene a la vista. Es la fuente de verdad de qué eventos
+  // hay que cargar; el calendario y el store se sincronizan contra este estado.
+  const [mesVisible, setMesVisible] = useState(() => {
+    const hoy = new Date();
+    return { mes: hoy.getMonth() + 1, anio: hoy.getFullYear() };
+  });
+
+  const {
+    eventosCalendario, deudas, pagosFijos, gastosPlaneados,
+    cargarEventosCalendario
+  } = useAppStore();
+
+  // El pull-to-refresh del dashboard llama cargarTodo(), que sobrescribe
+  // eventosCalendario con el mes ACTUAL. Al volver a esta pantalla hay que
+  // recargar el mes que el usuario tenía a la vista, o los puntos no
+  // corresponderían al mes que se muestra.
+  useFocusEffect(
+    useCallback(() => {
+      cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
+    }, [mesVisible.mes, mesVisible.anio, cargarEventosCalendario])
+  );
 
   // ─── Preparar marcas del calendario ───────────────────────
   const markedDates: any = {};
@@ -87,7 +108,12 @@ export default function CompromisosScreen() {
             <View style={styles.calendarioContainer}>
               <Calendar
                 current={fechaSeleccionada}
-                onDayPress={(day: any) => setFechaSeleccionada(day.dateString)}
+                onDayPress={(day: DateData) => setFechaSeleccionada(day.dateString)}
+                onMonthChange={(fecha: DateData) => {
+                  // DateData.month ya viene en base 1, igual que el store.
+                  setMesVisible({ mes: fecha.month, anio: fecha.year });
+                  cargarEventosCalendario(fecha.month, fecha.year);
+                }}
                 markingType={'multi-dot'}
                 markedDates={markedDates}
                 theme={{
