@@ -26,10 +26,17 @@ interface ModalAbonoProps {
   onCerrar: () => void;
   /** cuentaId llega null cuando pedirCuenta es false. */
   onConfirmar: (monto: number, cuentaId: number | null) => Promise<void>;
+  /**
+   * Se ejecuta SÓLO si el guardado tuvo éxito, ya fuera del control de errores.
+   * Aquí van los refrescos accesorios: si fallaran dentro de `onConfirmar`,
+   * ensuciarían el campo `error` del store y el modal reportaría como fallido
+   * un movimiento de dinero que sí ocurrió.
+   */
+  onExito?: () => void;
 }
 
 export function ModalAbono({
-  visible, titulo, descripcion, maximo, pedirCuenta, onCerrar, onConfirmar,
+  visible, titulo, descripcion, maximo, pedirCuenta, onCerrar, onConfirmar, onExito,
 }: ModalAbonoProps) {
   const cuentas = useAppStore(estado => estado.cuentas);
   const { guardando, error, setError, guardar } = useGuardadoModal(onCerrar);
@@ -58,7 +65,10 @@ export function ModalAbono({
     if (pedirCuenta && !cuentaId) return setError('Elige la cuenta de la que sale el dinero');
 
     const guardado = await guardar(() => onConfirmar(montoNum, pedirCuenta ? cuentaId : null));
-    if (guardado) limpiar();
+    if (guardado) {
+      limpiar();
+      onExito?.();
+    }
   };
 
   return (
