@@ -18,6 +18,8 @@ import { Colors, Typography, Spacing, Radius } from '../../constants/Theme';
 import { ModalDeuda } from '../../components/compromisos/ModalDeuda';
 import { ModalPagoFijo } from '../../components/compromisos/ModalPagoFijo';
 import { ModalGastoPlaneado } from '../../components/compromisos/ModalGastoPlaneado';
+import { ModalAbono } from '../../components/compromisos/ModalAbono';
+import { Deuda, GastoPlaneado } from '../../types';
 
 // Configuración de idioma para el calendario
 LocaleConfig.locales['es'] = {
@@ -47,10 +49,13 @@ export default function CompromisosScreen() {
   });
 
   const [modalActivo, setModalActivo] = useState<TipoModal>(null);
+  const [deudaEnAbono, setDeudaEnAbono] = useState<Deuda | null>(null);
+  const [gastoEnAhorro, setGastoEnAhorro] = useState<GastoPlaneado | null>(null);
 
   const {
     eventosCalendario, deudas, pagosFijos, gastosPlaneados,
-    cargarEventosCalendario
+    cargarEventosCalendario, registrarPagoDeuda,
+    marcarPagoFijoComoPagado, abonarGastoPlaneado
   } = useAppStore();
 
   // El pull-to-refresh del dashboard llama cargarTodo(), que sobrescribe
@@ -76,6 +81,21 @@ export default function CompromisosScreen() {
       { text: 'Gasto planeado', onPress: () => setModalActivo('gastoPlaneado') },
       { text: 'Cancelar', style: 'cancel' },
     ]);
+  };
+
+  // Marcar un pago fijo no necesita modal: no hay nada que capturar.
+  const confirmarPagoFijo = (pagoFijoId: number, nombre: string, monto: number) => {
+    Alert.alert(
+      'Registrar pago',
+      `¿Registrar el pago de ${nombre} por ${formatMonto(monto)}? Se creará el egreso en tu cuenta.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Registrar',
+          onPress: () => marcarPagoFijoComoPagado(pagoFijoId, mesVisible.mes, mesVisible.anio),
+        },
+      ]
+    );
   };
 
   // ─── Preparar marcas del calendario ───────────────────────
@@ -204,6 +224,14 @@ export default function CompromisosScreen() {
                     <View style={[styles.barraProgreso, { width: `${d.porcentaje_pagado}%` as any, backgroundColor: d.color }]} />
                   </View>
                   <Text style={styles.tarjetaDesc}>{d.porcentaje_pagado}% pagado de {formatMonto(d.monto_total)}</Text>
+                  {d.liquidada ? (
+                    <Text style={[styles.tarjetaDesc, { color: Colors.income }]}>✓ Liquidada</Text>
+                  ) : (
+                    <TouchableOpacity style={styles.btnAccion} onPress={() => setDeudaEnAbono(d)}>
+                      <Ionicons name="arrow-down-circle-outline" size={16} color={Colors.accent} />
+                      <Text style={styles.btnAccionTxt}>Abonar</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
              )) : (
                <Text style={styles.emptyTxt}>No tienes deudas registradas.</Text>
@@ -224,7 +252,16 @@ export default function CompromisosScreen() {
                   {p.pagado_este_mes ? (
                     <Text style={[styles.tarjetaDesc, { color: Colors.income, marginTop: 4 }]}>✓ Pagado este mes</Text>
                   ) : (
-                    <Text style={[styles.tarjetaDesc, { color: Colors.expense, marginTop: 4 }]}>! Pendiente</Text>
+                    <>
+                      <Text style={[styles.tarjetaDesc, { color: Colors.expense, marginTop: 4 }]}>! Pendiente</Text>
+                      <TouchableOpacity
+                        style={styles.btnAccion}
+                        onPress={() => confirmarPagoFijo(p.id, p.nombre, p.monto)}
+                      >
+                        <Ionicons name="checkmark-circle-outline" size={16} color={Colors.accent} />
+                        <Text style={styles.btnAccionTxt}>Marcar pagado</Text>
+                      </TouchableOpacity>
+                    </>
                   )}
                 </View>
              )) : (
@@ -244,6 +281,14 @@ export default function CompromisosScreen() {
                     <View style={[styles.barraProgreso, { width: `${g.porcentaje_avance}%` as any, backgroundColor: g.color }]} />
                   </View>
                   <Text style={styles.tarjetaDesc}>{g.porcentaje_avance}% ahorrado ({formatMonto(g.monto_ahorrado)})</Text>
+                  {g.completado ? (
+                    <Text style={[styles.tarjetaDesc, { color: Colors.income }]}>✓ Meta alcanzada</Text>
+                  ) : (
+                    <TouchableOpacity style={styles.btnAccion} onPress={() => setGastoEnAhorro(g)}>
+                      <Ionicons name="add-circle-outline" size={16} color={Colors.accent} />
+                      <Text style={styles.btnAccionTxt}>Ahorrar</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
              )) : (
                <Text style={styles.emptyTxt}>No tienes gastos planeados registrados.</Text>
@@ -257,6 +302,41 @@ export default function CompromisosScreen() {
       <ModalDeuda visible={modalActivo === 'deuda'} onCerrar={() => setModalActivo(null)} />
       <ModalPagoFijo visible={modalActivo === 'pagoFijo'} onCerrar={() => setModalActivo(null)} />
       <ModalGastoPlaneado visible={modalActivo === 'gastoPlaneado'} onCerrar={() => setModalActivo(null)} />
+
+      <ModalAbono
+        visible={deudaEnAbono !== null}
+        titulo="Abonar a la deuda"
+        descripcion={deudaEnAbono ? `${deudaEnAbono.acreedor} · restan ${formatMonto(deudaEnAbono.saldo_pendiente)}` : ''}
+        maximo={deudaEnAbono?.saldo_pendiente ?? 0}
+        pedirCuenta
+        onCerrar={() => setDeudaEnAbono(null)}
+        onConfirmar={async (monto, cuentaId) => {
+          if (!deudaEnAbono || cuentaId === null) return;
+          await registrarPagoDeuda(deudaEnAbono.id, monto, cuentaId);
+          // Liquidar una deuda le quita su punto al calendario, pero el store
+          // no sabe qué mes está a la vista. El modal se dibuja en sitio, sin
+          // cambio de foco, así que useFocusEffect no se dispara: sin esta
+          // recarga el punto se quedaría obsoleto hasta salir y volver.
+          await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
+        }}
+      />
+
+      <ModalAbono
+        visible={gastoEnAhorro !== null}
+        titulo="Ahorrar para la meta"
+        descripcion={gastoEnAhorro ? `${gastoEnAhorro.nombre} · faltan ${formatMonto(gastoEnAhorro.monto_objetivo - gastoEnAhorro.monto_ahorrado)}` : ''}
+        maximo={gastoEnAhorro ? gastoEnAhorro.monto_objetivo - gastoEnAhorro.monto_ahorrado : 0}
+        pedirCuenta={false}
+        onCerrar={() => setGastoEnAhorro(null)}
+        onConfirmar={async (monto) => {
+          if (!gastoEnAhorro) return;
+          await abonarGastoPlaneado(gastoEnAhorro.id, monto);
+          // Alcanzar la meta cambia el estado del evento en el calendario
+          // (de Pendiente a Pagado). Misma razón que arriba: sin cambio de
+          // foco, hay que recargar a mano.
+          await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -311,5 +391,12 @@ const styles = StyleSheet.create({
   tarjetaDesc: { ...Typography.footnote, color: Colors.textSecondary, marginTop: 4 },
   barraProgresoFondo: { height: 6, backgroundColor: Colors.surfaceTertiary, borderRadius: 3, marginTop: Spacing.sm },
   barraProgreso: { height: '100%', borderRadius: 3 },
+  btnAccion: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
+    alignSelf: 'flex-start', marginTop: Spacing.sm,
+    paddingHorizontal: Spacing.md, paddingVertical: 8,
+    borderRadius: Radius.full, backgroundColor: Colors.surfaceSecondary,
+  },
+  btnAccionTxt: { ...Typography.subhead, color: Colors.accent, fontWeight: '600' },
   emptyTxt: { ...Typography.body, color: Colors.textTertiary, textAlign: 'center', marginTop: Spacing.xl },
 });
