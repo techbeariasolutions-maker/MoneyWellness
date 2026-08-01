@@ -1553,7 +1553,9 @@ git commit -m "feat: add shared modal shell, form controls and save hook"
 
 ### Paso 0: `parsearMonto`, y por qué no basta `parseFloat`
 
-`parseFloat` se detiene en el primer carácter que no entiende y devuelve lo que llevaba: `parseFloat('1,500')` da **1**, y `parseFloat('12abc')` da **12**. Ambos son finitos y positivos, así que pasarían todas las validaciones y guardarían una deuda de $1 donde el usuario quiso $1,500 — **sin ningún aviso**. En México la coma es el separador de miles, así que teclearla es lo natural, no un caso raro.
+`parseFloat` se detiene en el primer carácter que no entiende y devuelve lo que llevaba: `parseFloat('1.2.3')` da **1.2** y `parseFloat('12abc')` da **12**. Ambos son finitos y positivos, así que pasarían todas las validaciones y guardarían un monto equivocado **sin ningún aviso**.
+
+> **Corregido tras probar en dispositivo (2026-08-01).** La justificación original de este helper hablaba de `'1,500'` y del separador de miles mexicano. Es falsa en la práctica: los campos de monto usan `keyboardType="decimal-pad"`, que en iOS **no ofrece la tecla de coma**. Lo que el usuario sí puede teclear es un punto de más — `'1.2.3'`, `'1.'`, `'.5'`, `'1..5'` — y ahí `parseFloat` devuelve un número plausible en silencio. Ése es el caso real. Las comas se siguen eliminando por si el texto llega pegado desde fuera.
 
 Al ser una función pura, además lleva pruebas unitarias, cosa que los modales no pueden tener.
 
