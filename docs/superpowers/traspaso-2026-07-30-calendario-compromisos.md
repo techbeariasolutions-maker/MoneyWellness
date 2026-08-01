@@ -3,7 +3,7 @@
 - **Rama:** `feature/calendario-compromisos` (sólo local, **sin push todavía**)
 - **Plan:** [docs/superpowers/plans/2026-07-30-calendario-compromisos.md](plans/2026-07-30-calendario-compromisos.md)
 - **Spec:** [docs/superpowers/specs/2026-07-30-calendario-compromisos-design.md](specs/2026-07-30-calendario-compromisos-design.md)
-- **Estado:** **las 11 tareas completas**, cada una con revisión propia, más una revisión final de toda la rama y su oleada de arreglos.
+- **Estado:** **las 11 tareas completas**, cada una con revisión propia, más una revisión final de toda la rama y su oleada de arreglos. **Los 7 criterios de cierre del spec, verificados en iPhone.**
 
 ---
 
@@ -36,22 +36,24 @@ Además: infraestructura de pruebas donde no había ninguna — 38 pruebas contr
 
 ---
 
-## 3. PENDIENTE: verificación en el iPhone
+## 3. Verificación en el iPhone: COMPLETA
 
-Los criterios del spec §7.3. **Los 1-3 ya se verificaron en dispositivo; los 4-7 no.**
+**Los siete criterios del spec §7.3, verificados en dispositivo con Expo Go.**
 
-1. ✅ Pago fijo de día 31 → punto el 28 en febrero, el 30 en abril.
+1. ✅ Pago fijo de día 31 → punto el 28 en febrero 2027, el 30 en abril.
 2. ✅ Los puntos se actualizan al cambiar de mes.
 3. ✅ Tras *pull-to-refresh* en el dashboard, el calendario conserva mes y punto.
-4. ⏳ Crear una deuda con monto total 0 es rechazado.
-5. ⏳ Marcar un pago fijo genera el egreso en Historial y baja el saldo.
-6. ⏳ Abonar a una deuda hasta 0 la marca liquidada.
-7. ⏳ Ahorrar sube la barra y **no** genera transacción.
+4. ✅ Crear una deuda con monto total 0 es rechazado, y el modal no se cierra.
+5. ✅ Marcar un pago fijo genera el egreso en Historial y baja el saldo de la cuenta.
+6. ✅ Abonar a una deuda hasta 0 la marca liquidada y le quita el botón "Abonar".
+7. ✅ Ahorrar sube la barra y **no** genera transacción.
 
-**Prueba también estos dos, que son donde la revisión final encontró los bugs más graves:**
+Además se verificaron los dos escenarios donde la revisión final encontró los bugs más graves:
 
-- **Con el calendario en un mes distinto del actual**, cambia a Fijos y marca un pago. La tarjeta debe pasar a "✓ Pagado este mes", el egreso debe aparecer en Historial *del mes actual*, y al volver a Calendario los puntos deben seguir siendo los del mes que tenías en pantalla.
-- **Borra desde Historial un egreso generado por un pago fijo.** Debe borrarse de verdad y la tarjeta del pago debe volver a "! Pendiente".
+- ✅ **Con el calendario en octubre**, marcar un pago fijo desde la sub-vista Fijos: la tarjeta pasa a "✓ Pagado este mes", el egreso aparece en Historial **con la fecha del mes actual**, y al volver a Calendario los puntos siguen siendo **los de octubre**. Cierra el bug Critical y la regresión que introdujo su arreglo.
+- ✅ **Borrar desde Historial un egreso generado por un pago fijo**: se borra de verdad y la tarjeta vuelve a "! Pendiente". Cierra el callejón sin salida de la clave foránea.
+
+También se comprobó que la validación rechaza un saldo pendiente mayor al monto total.
 
 ---
 
