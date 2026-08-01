@@ -3,17 +3,23 @@
 // Calendario global y gestión de deudas, pagos fijos y planes
 // ============================================================
 
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  SafeAreaView, Dimensions
+  SafeAreaView, Alert
 } from 'react-native';
-import { Calendar, LocaleConfig } from 'react-native-calendars';
+import { useFocusEffect } from 'expo-router';
+import { Calendar, LocaleConfig, DateData } from 'react-native-calendars';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppStore } from '../../store/useAppStore';
-import { Colors, Typography, Spacing, Radius, Shadows } from '../../constants/Theme';
+import { Colors, Typography, Spacing, Radius } from '../../constants/Theme';
+import { ModalDeuda } from '../../components/compromisos/ModalDeuda';
+import { ModalPagoFijo } from '../../components/compromisos/ModalPagoFijo';
+import { ModalGastoPlaneado } from '../../components/compromisos/ModalGastoPlaneado';
+import { ModalAbono } from '../../components/compromisos/ModalAbono';
+import { Deuda, GastoPlaneado } from '../../types';
 
 // Configuración de idioma para el calendario
 LocaleConfig.locales['es'] = {
@@ -29,12 +35,94 @@ const formatMonto = (monto: number) =>
   new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', minimumFractionDigits: 0 }).format(monto);
 
 type TabCompromiso = 'calendario' | 'deudas' | 'fijos' | 'planeados';
+type TipoModal = 'deuda' | 'pagoFijo' | 'gastoPlaneado' | null;
 
 export default function CompromisosScreen() {
   const [tabActual, setTabActual] = useState<TabCompromiso>('calendario');
   const [fechaSeleccionada, setFechaSeleccionada] = useState(format(new Date(), 'yyyy-MM-dd'));
 
-  const { eventosCalendario, deudas, pagosFijos, gastosPlaneados } = useAppStore();
+  // Mes que el usuario tiene a la vista. Es la fuente de verdad de qué eventos
+  // hay que cargar; el calendario y el store se sincronizan contra este estado.
+  const [mesVisible, setMesVisible] = useState(() => {
+    const hoy = new Date();
+    return { mes: hoy.getMonth() + 1, anio: hoy.getFullYear() };
+  });
+
+  const [modalActivo, setModalActivo] = useState<TipoModal>(null);
+  const [deudaEnAbono, setDeudaEnAbono] = useState<Deuda | null>(null);
+  const [gastoEnAhorro, setGastoEnAhorro] = useState<GastoPlaneado | null>(null);
+
+  const {
+    eventosCalendario, deudas, pagosFijos, gastosPlaneados,
+    cargarEventosCalendario, registrarPagoDeuda,
+    marcarPagoFijoComoPagado, abonarGastoPlaneado, limpiarError
+  } = useAppStore();
+
+  // El pull-to-refresh del dashboard llama cargarTodo(), que sobrescribe
+  // eventosCalendario con el mes ACTUAL. Al volver a esta pantalla hay que
+  // recargar el mes que el usuario tenía a la vista, o los puntos no
+  // corresponderían al mes que se muestra.
+  useFocusEffect(
+    useCallback(() => {
+      cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
+    }, [mesVisible.mes, mesVisible.anio, cargarEventosCalendario])
+  );
+
+  // El botón + es contextual: crea lo que corresponde a la sub-vista activa.
+  // En Calendario no hay contexto, así que pregunta.
+  const abrirCreacion = () => {
+    if (tabActual === 'deudas') return setModalActivo('deuda');
+    if (tabActual === 'fijos') return setModalActivo('pagoFijo');
+    if (tabActual === 'planeados') return setModalActivo('gastoPlaneado');
+
+    Alert.alert('Nuevo compromiso', '¿Qué quieres agregar?', [
+      { text: 'Deuda', onPress: () => setModalActivo('deuda') },
+      { text: 'Pago fijo', onPress: () => setModalActivo('pagoFijo') },
+      { text: 'Gasto planeado', onPress: () => setModalActivo('gastoPlaneado') },
+      { text: 'Cancelar', style: 'cancel' },
+    ]);
+  };
+
+  // Marcar un pago fijo no necesita modal: no hay nada que capturar.
+  const confirmarPagoFijo = (pagoFijoId: number, nombre: string, monto: number) => {
+    // Tarjeta 4: el mes es el ACTUAL, no mesVisible. Este botón vive en la
+    // sub-vista Fijos, cuyo estado "pagado este mes" lo calcula
+    // cargarPagosFijos siempre contra hoy. Usar el mes del calendario
+    // registraría el pago en un mes que esta lista no mira, y la tarjeta
+    // seguiría diciendo "Pendiente" para siempre.
+    const hoy = new Date();
+    const mesPago = hoy.getMonth() + 1;
+    const anioPago = hoy.getFullYear();
+
+    Alert.alert(
+      'Registrar pago',
+      `¿Registrar el pago de ${nombre} por ${formatMonto(monto)}? Se creará el egreso en tu cuenta.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Registrar',
+          onPress: async () => {
+            // Sin esto el fallo sería mudo: esta ruta no tiene modal donde
+            // mostrar el error, y marcarPagoFijoComoPagado sí puede fallar
+            // (por ejemplo, si no queda ninguna cuenta activa).
+            limpiarError();
+            await marcarPagoFijoComoPagado(pagoFijoId, mesPago, anioPago);
+            const errorDelStore = useAppStore.getState().error;
+            if (errorDelStore) {
+              Alert.alert('No se pudo registrar el pago', errorDelStore);
+              limpiarError();
+              return;
+            }
+            // La acción recarga el calendario con el mes en que se escribió el
+            // pago (el actual). Si el usuario tenía el calendario en otro mes,
+            // eso le dejaría los puntos equivocados: hay que devolver los del
+            // mes visible. Mismo patrón `onExito` que usan los cuatro modales.
+            await cargarEventosCalendario(mesVisible.mes, mesVisible.anio);
+          },
+        },
+      ]
+    );
+  };
 
   // ─── Preparar marcas del calendario ───────────────────────
   const markedDates: any = {};
@@ -44,7 +132,10 @@ export default function CompromisosScreen() {
       markedDates[ev.fecha] = { dots: [] };
     }
     // Agregar un puntito con el color del evento
-    markedDates[ev.fecha].dots.push({ key: ev.id.toString(), color: ev.color });
+    // Tarjeta 4: el id sólo es único por tabla. Una deuda y un pago fijo con
+    // el mismo id en el mismo día colisionarían en esta key (igual que ya se
+    // evita más abajo, en la lista de tarjetas del día).
+    markedDates[ev.fecha].dots.push({ key: `${ev.tipo}-${ev.id}`, color: ev.color });
   });
 
   // Marcar el día seleccionado
@@ -62,6 +153,9 @@ export default function CompromisosScreen() {
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.titulo}>Compromisos</Text>
+        <TouchableOpacity style={styles.btnAgregar} onPress={abrirCreacion} activeOpacity={0.8}>
+          <Ionicons name="add" size={24} color={Colors.textPrimary} />
+        </TouchableOpacity>
       </View>
 
       {/* Segmented Control */}
@@ -87,7 +181,12 @@ export default function CompromisosScreen() {
             <View style={styles.calendarioContainer}>
               <Calendar
                 current={fechaSeleccionada}
-                onDayPress={(day: any) => setFechaSeleccionada(day.dateString)}
+                onDayPress={(day: DateData) => setFechaSeleccionada(day.dateString)}
+                onMonthChange={(fecha: DateData) => {
+                  // DateData.month ya viene en base 1, igual que el store.
+                  setMesVisible({ mes: fecha.month, anio: fecha.year });
+                  cargarEventosCalendario(fecha.month, fecha.year);
+                }}
                 markingType={'multi-dot'}
                 markedDates={markedDates}
                 theme={{
@@ -154,6 +253,14 @@ export default function CompromisosScreen() {
                     <View style={[styles.barraProgreso, { width: `${d.porcentaje_pagado}%` as any, backgroundColor: d.color }]} />
                   </View>
                   <Text style={styles.tarjetaDesc}>{d.porcentaje_pagado}% pagado de {formatMonto(d.monto_total)}</Text>
+                  {d.liquidada ? (
+                    <Text style={[styles.tarjetaDesc, { color: Colors.income }]}>✓ Liquidada</Text>
+                  ) : (
+                    <TouchableOpacity style={styles.btnAccion} onPress={() => setDeudaEnAbono(d)}>
+                      <Ionicons name="arrow-down-circle-outline" size={16} color={Colors.accent} />
+                      <Text style={styles.btnAccionTxt}>Abonar</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
              )) : (
                <Text style={styles.emptyTxt}>No tienes deudas registradas.</Text>
@@ -174,7 +281,16 @@ export default function CompromisosScreen() {
                   {p.pagado_este_mes ? (
                     <Text style={[styles.tarjetaDesc, { color: Colors.income, marginTop: 4 }]}>✓ Pagado este mes</Text>
                   ) : (
-                    <Text style={[styles.tarjetaDesc, { color: Colors.expense, marginTop: 4 }]}>! Pendiente</Text>
+                    <>
+                      <Text style={[styles.tarjetaDesc, { color: Colors.expense, marginTop: 4 }]}>! Pendiente</Text>
+                      <TouchableOpacity
+                        style={styles.btnAccion}
+                        onPress={() => confirmarPagoFijo(p.id, p.nombre, p.monto)}
+                      >
+                        <Ionicons name="checkmark-circle-outline" size={16} color={Colors.accent} />
+                        <Text style={styles.btnAccionTxt}>Marcar pagado</Text>
+                      </TouchableOpacity>
+                    </>
                   )}
                 </View>
              )) : (
@@ -194,6 +310,14 @@ export default function CompromisosScreen() {
                     <View style={[styles.barraProgreso, { width: `${g.porcentaje_avance}%` as any, backgroundColor: g.color }]} />
                   </View>
                   <Text style={styles.tarjetaDesc}>{g.porcentaje_avance}% ahorrado ({formatMonto(g.monto_ahorrado)})</Text>
+                  {g.completado ? (
+                    <Text style={[styles.tarjetaDesc, { color: Colors.income }]}>✓ Meta alcanzada</Text>
+                  ) : (
+                    <TouchableOpacity style={styles.btnAccion} onPress={() => setGastoEnAhorro(g)}>
+                      <Ionicons name="add-circle-outline" size={16} color={Colors.accent} />
+                      <Text style={styles.btnAccionTxt}>Ahorrar</Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
              )) : (
                <Text style={styles.emptyTxt}>No tienes gastos planeados registrados.</Text>
@@ -203,13 +327,80 @@ export default function CompromisosScreen() {
 
         <View style={{ height: 100 }} />
       </ScrollView>
+
+      {/* Tarjeta 4: onExito repinta el calendario del mes visible. Sin esto,
+          crear una deuda con fecha_limite en el mes a la vista (o un pago
+          fijo, que recurre todos los meses) no pintaría su punto hasta que
+          el usuario cambiara de mes o volviera a la pantalla — cerrar un
+          modal es un cambio de estado local, no un foco, así que
+          useFocusEffect no se dispara. */}
+      <ModalDeuda
+        visible={modalActivo === 'deuda'}
+        onCerrar={() => setModalActivo(null)}
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
+      <ModalPagoFijo
+        visible={modalActivo === 'pagoFijo'}
+        onCerrar={() => setModalActivo(null)}
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
+      <ModalGastoPlaneado
+        visible={modalActivo === 'gastoPlaneado'}
+        onCerrar={() => setModalActivo(null)}
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
+
+      <ModalAbono
+        visible={deudaEnAbono !== null}
+        titulo="Abonar a la deuda"
+        descripcion={deudaEnAbono ? `${deudaEnAbono.acreedor} · restan ${formatMonto(deudaEnAbono.saldo_pendiente)}` : ''}
+        maximo={deudaEnAbono?.saldo_pendiente ?? 0}
+        pedirCuenta
+        onCerrar={() => setDeudaEnAbono(null)}
+        onConfirmar={async (monto, cuentaId) => {
+          // La comprobación es sólo para estrechar los tipos: onConfirmar no
+          // se invoca con el modal cerrado. NO es una ruta de error real.
+          if (!deudaEnAbono || cuentaId === null) return;
+          await registrarPagoDeuda(deudaEnAbono.id, monto, cuentaId);
+        }}
+        // Liquidar una deuda le quita su punto al calendario, pero el store no
+        // sabe qué mes está a la vista, y el modal se dibuja en sitio, sin
+        // cambio de foco, así que useFocusEffect no se dispara. Va en onExito y
+        // no en onConfirmar: si fallara ahí dentro dejaría su mensaje en el
+        // campo `error` del store y el modal daría por fallido un abono que sí
+        // se cobró, invitando al usuario a repetirlo.
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
+
+      <ModalAbono
+        visible={gastoEnAhorro !== null}
+        titulo="Ahorrar para la meta"
+        descripcion={gastoEnAhorro ? `${gastoEnAhorro.nombre} · faltan ${formatMonto(gastoEnAhorro.monto_objetivo - gastoEnAhorro.monto_ahorrado)}` : ''}
+        maximo={gastoEnAhorro ? gastoEnAhorro.monto_objetivo - gastoEnAhorro.monto_ahorrado : 0}
+        pedirCuenta={false}
+        onCerrar={() => setGastoEnAhorro(null)}
+        onConfirmar={async (monto) => {
+          if (!gastoEnAhorro) return; // sólo estrecha tipos, no es ruta de error
+          await abonarGastoPlaneado(gastoEnAhorro.id, monto);
+        }}
+        // Alcanzar la meta cambia el estado del evento en el calendario.
+        // Misma razón que arriba para que viva en onExito.
+        onExito={() => cargarEventosCalendario(mesVisible.mes, mesVisible.anio)}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.background },
-  header: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+  },
+  btnAgregar: {
+    width: 36, height: 36, borderRadius: Radius.full,
+    backgroundColor: Colors.accent, justifyContent: 'center', alignItems: 'center',
+  },
   titulo: { ...Typography.largeTitle, color: Colors.textPrimary },
   
   segmentedControl: {
@@ -250,5 +441,12 @@ const styles = StyleSheet.create({
   tarjetaDesc: { ...Typography.footnote, color: Colors.textSecondary, marginTop: 4 },
   barraProgresoFondo: { height: 6, backgroundColor: Colors.surfaceTertiary, borderRadius: 3, marginTop: Spacing.sm },
   barraProgreso: { height: '100%', borderRadius: 3 },
+  btnAccion: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
+    alignSelf: 'flex-start', marginTop: Spacing.sm,
+    paddingHorizontal: Spacing.md, paddingVertical: 8,
+    borderRadius: Radius.full, backgroundColor: Colors.surfaceSecondary,
+  },
+  btnAccionTxt: { ...Typography.subhead, color: Colors.accent, fontWeight: '600' },
   emptyTxt: { ...Typography.body, color: Colors.textTertiary, textAlign: 'center', marginTop: Spacing.xl },
 });

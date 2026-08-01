@@ -11,6 +11,11 @@ import {
   ResumenMes, GastoPorCategoria, EventoCalendario,
   NuevaCuentaDTO, NuevaDeudaDTO, NuevoPagoFijoDTO, NuevoGastoPlaneadoDTO
 } from '../types';
+// Tarjeta 4: acota el día del pago fijo al último día real del mes.
+import { fechaDelPagoFijo } from '../utils/fechas';
+// Tarjeta 4: fallback de categoría cuando el pago fijo no tiene una asignada.
+import { CATEGORIA_OTROS_GASTOS } from '../database/schema';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 // ─── Interfaces del Store ─────────────────────────────────
 
@@ -54,7 +59,9 @@ interface AppState {
   // ── Acciones: Deudas ──
   cargarDeudas: () => Promise<void>;
   crearDeuda: (data: NuevaDeudaDTO) => Promise<void>;
-  registrarPagoDeuda: (deuda_id: number, monto_pago: number) => Promise<void>;
+  // Tarjeta 4: la cuenta es nueva y obligatoria — el abono genera un egreso real
+  // y la tabla `deudas` no guarda de qué cuenta sale el dinero.
+  registrarPagoDeuda: (deuda_id: number, monto_pago: number, cuenta_id: number) => Promise<void>;
   liquidarDeuda: (id: number) => Promise<void>;
 
   // ── Acciones: Pagos Fijos ──
@@ -65,6 +72,8 @@ interface AppState {
   // ── Acciones: Gastos Planeados ──
   cargarGastosPlaneados: () => Promise<void>;
   crearGastoPlaneado: (data: NuevoGastoPlaneadoDTO) => Promise<void>;
+  // Tarjeta 4: apartar dinero para una meta. NO genera transacción.
+  abonarGastoPlaneado: (gasto_id: number, monto: number) => Promise<void>;
 
   // ── Acciones: Reportes ──
   cargarResumenMes: (mes: number, anio: number) => Promise<void>;
@@ -75,6 +84,35 @@ interface AppState {
   cargarTodo: () => Promise<void>;
   limpiarError: () => void;
 }
+
+// ─── Helpers privados ─────────────────────────────────────
+// Tarjeta 4: marcar un pago fijo o abonar a una deuda genera un egreso real,
+// y transacciones.cuenta_id / categoria_id son NOT NULL. Estos helpers
+// resuelven un valor razonable cuando el compromiso no lo tiene guardado.
+
+/** Subconjunto de la API de expo-sqlite que necesitan los helpers. */
+type DbLectura = Pick<SQLiteDatabase, 'getFirstAsync'>;
+
+const resolverCategoriaEgreso = async (db: DbLectura): Promise<number | null> => {
+  const porNombre = await db.getFirstAsync<{ id: number }>(
+    `SELECT id FROM categorias WHERE nombre = ? AND tipo = 'egreso' LIMIT 1`,
+    [CATEGORIA_OTROS_GASTOS]
+  );
+  if (porNombre) return porNombre.id;
+
+  // Si el usuario borró la categoría del seed, cualquier egreso sirve.
+  const cualquiera = await db.getFirstAsync<{ id: number }>(
+    `SELECT id FROM categorias WHERE tipo = 'egreso' ORDER BY id LIMIT 1`
+  );
+  return cualquiera ? cualquiera.id : null;
+};
+
+const resolverCuentaPorDefecto = async (db: DbLectura): Promise<number | null> => {
+  const cuenta = await db.getFirstAsync<{ id: number }>(
+    `SELECT id FROM cuentas WHERE activa = 1 ORDER BY created_at ASC, id ASC LIMIT 1`
+  );
+  return cuenta ? cuenta.id : null;
+};
 
 // ─── Store ────────────────────────────────────────────────
 
@@ -215,12 +253,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   eliminarTransaccion: async (id) => {
     try {
       const db = await getDatabase();
-      await db.runAsync(`DELETE FROM transacciones WHERE id = ?`, [id]);
+      await db.withTransactionAsync(async () => {
+        // Tarjeta 4: marcar un pago fijo enlaza su egreso en
+        // pagos_fijos_registro.transaccion_id. Con las FK activas, borrar la
+        // transacción sin desenlazarla primero falla y el usuario no ve por
+        // qué. Desmarcar el pago es además lo correcto: si el egreso se borra,
+        // el pago deja de estar hecho.
+        await db.runAsync(
+          `UPDATE pagos_fijos_registro SET pagado = 0, transaccion_id = NULL WHERE transaccion_id = ?`,
+          [id]
+        );
+        await db.runAsync(`DELETE FROM transacciones WHERE id = ?`, [id]);
+      });
       const now = new Date();
       await Promise.all([
         get().cargarTransacciones(now.getMonth() + 1, now.getFullYear()),
         get().cargarCuentas(),
         get().cargarResumenMes(now.getMonth() + 1, now.getFullYear()),
+        get().cargarPagosFijos(),
       ]);
     } catch (e) {
       set({ error: 'Error al eliminar transacción' });
@@ -315,19 +365,69 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  registrarPagoDeuda: async (deuda_id, monto_pago) => {
+  registrarPagoDeuda: async (deuda_id, monto_pago, cuenta_id) => {
     try {
       const db = await getDatabase();
-      await db.runAsync(
-        `UPDATE deudas SET saldo_pendiente = MAX(0, saldo_pendiente - ?), updated_at = datetime('now') WHERE id = ?`,
-        [monto_pago, deuda_id]
-      );
+
       const deuda = await db.getFirstAsync<Deuda>(`SELECT * FROM deudas WHERE id = ?`, [deuda_id]);
-      if (deuda && deuda.saldo_pendiente === 0) {
-        await db.runAsync(`UPDATE deudas SET liquidada = 1 WHERE id = ?`, [deuda_id]);
+      if (!deuda) {
+        set({ error: 'La deuda ya no existe' });
+        return;
       }
-      await get().cargarDeudas();
+
+      // Tarjeta 4: el store no puede depender de que la UI valide por él.
+      if (!(monto_pago > 0)) {
+        set({ error: 'El monto del abono debe ser mayor a 0' });
+        return;
+      }
+
+      // Tarjeta 4: abonar a una deuda es una salida de dinero real. La tabla
+      // `deudas` no tiene categoría, así que se imputa a "Otros Gastos" del seed.
+      const categoria_id = await resolverCategoriaEgreso(db);
+      if (!categoria_id) {
+        set({ error: 'No hay ninguna categoría de egreso disponible' });
+        return;
+      }
+
+      // Tarjeta 4: el egreso y el descuento del saldo van en una sola
+      // transacción: o se confirman los dos, o se revierten los dos. Sin esto,
+      // si sólo cuajara el primero, al usuario le habría salido el dinero de
+      // la cuenta sin que la deuda bajara ni un peso. Nota: withTransactionAsync
+      // no es exclusiva — expo-sqlite documenta que otra consulta async puede
+      // intercalarse — así que esto es una garantía de todo-o-nada, no de
+      // aislamiento frente a lecturas/escrituras concurrentes.
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
+           VALUES (?, 'egreso', ?, ?, ?, date('now','localtime'), 'auto_commitment', ?)`,
+          [monto_pago, cuenta_id, categoria_id, `Abono a ${deuda.acreedor}`, deuda_id]
+        );
+
+        // ROUND a 2 decimales: sin él, tres abonos de 333.33 sobre 999.99 dejan un
+        // residuo de coma flotante (~1e-13) y la deuda nunca se marcaría liquidada.
+        await db.runAsync(
+          `UPDATE deudas
+              SET saldo_pendiente = MAX(0, ROUND(saldo_pendiente - ?, 2)),
+                  updated_at = datetime('now')
+            WHERE id = ?`,
+          [monto_pago, deuda_id]
+        );
+
+        const actualizada = await db.getFirstAsync<Deuda>(`SELECT * FROM deudas WHERE id = ?`, [deuda_id]);
+        if (actualizada && actualizada.saldo_pendiente <= 0) {
+          await db.runAsync(`UPDATE deudas SET liquidada = 1 WHERE id = ?`, [deuda_id]);
+        }
+      });
+
+      const now = new Date();
+      await Promise.all([
+        get().cargarDeudas(),
+        get().cargarCuentas(),
+        get().cargarTransacciones(now.getMonth() + 1, now.getFullYear()),
+        get().cargarResumenMes(now.getMonth() + 1, now.getFullYear()),
+      ]);
     } catch (e) {
+      console.error('registrarPagoDeuda', e);
       set({ error: 'Error al registrar pago de deuda' });
     }
   },
@@ -386,23 +486,80 @@ export const useAppStore = create<AppState>((set, get) => ({
   marcarPagoFijoComoPagado: async (pago_fijo_id, mes, anio) => {
     try {
       const db = await getDatabase();
-      const existente = await db.getFirstAsync<{ id: number }>(
-        `SELECT id FROM pagos_fijos_registro WHERE pago_fijo_id = ? AND mes = ? AND anio = ?`,
+
+      const registro = await db.getFirstAsync<{ id: number; pagado: number }>(
+        `SELECT id, pagado FROM pagos_fijos_registro WHERE pago_fijo_id = ? AND mes = ? AND anio = ?`,
         [pago_fijo_id, mes, anio]
       );
-      if (existente) {
-        await db.runAsync(
-          `UPDATE pagos_fijos_registro SET pagado = 1, fecha_pago = date('now') WHERE id = ?`,
-          [existente.id]
-        );
-      } else {
-        await db.runAsync(
-          `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago) VALUES (?, ?, ?, 1, date('now'))`,
-          [pago_fijo_id, mes, anio]
-        );
+      // Si ya estaba pagado no hay nada que hacer: repetirlo duplicaría el egreso.
+      if (registro && registro.pagado === 1) return;
+
+      const pago = await db.getFirstAsync<PagoFijo>(
+        `SELECT * FROM pagos_fijos WHERE id = ?`, [pago_fijo_id]
+      );
+      if (!pago) {
+        set({ error: 'El pago fijo ya no existe' });
+        return;
       }
-      await get().cargarPagosFijos();
+
+      // Tarjeta 4: marcar un pago fijo como pagado genera un egreso real. El esquema
+      // ya lo anticipaba (source = 'auto_commitment', referencia_id, transaccion_id)
+      // pero ninguna función lo usaba, así que el balance no reflejaba la salida.
+      const cuenta_id = pago.cuenta_id ?? await resolverCuentaPorDefecto(db);
+      const categoria_id = pago.categoria_id ?? await resolverCategoriaEgreso(db);
+      if (!cuenta_id || !categoria_id) {
+        set({ error: 'Necesitas al menos una cuenta activa y una categoría de egreso' });
+        return;
+      }
+
+      // La transacción se fecha el día en que el pago cae DENTRO del mes marcado,
+      // no hoy, para que caiga en el resumen del mes correcto.
+      const fecha = fechaDelPagoFijo(pago.dia_del_mes, mes, anio);
+
+      // Tarjeta 4: el egreso y el registro del mes se escriben en una sola
+      // transacción: o se confirman los dos, o se revierten los dos. Sin esto,
+      // si sólo cuajara el primero, el saldo ya habría bajado pero nada
+      // constaría como pagado, y el guardo de idempotencia de arriba no podría
+      // verlo: un segundo intento cobraría dos veces. Nota: withTransactionAsync
+      // no es exclusiva — expo-sqlite documenta que otra consulta async puede
+      // intercalarse — así que esto es una garantía de todo-o-nada, no de
+      // aislamiento frente a lecturas/escrituras concurrentes.
+      await db.withTransactionAsync(async () => {
+        const resultado = await db.runAsync(
+          `INSERT INTO transacciones (monto, tipo, cuenta_id, categoria_id, nota, fecha, source, referencia_id)
+           VALUES (?, 'egreso', ?, ?, ?, ?, 'auto_commitment', ?)`,
+          [pago.monto, cuenta_id, categoria_id, pago.nombre, fecha, pago_fijo_id]
+        );
+        const transaccion_id = resultado.lastInsertRowId;
+
+        if (registro) {
+          await db.runAsync(
+            `UPDATE pagos_fijos_registro
+               SET pagado = 1, fecha_pago = date('now','localtime'), transaccion_id = ?
+             WHERE id = ?`,
+            [transaccion_id, registro.id]
+          );
+        } else {
+          await db.runAsync(
+            `INSERT INTO pagos_fijos_registro (pago_fijo_id, mes, anio, pagado, fecha_pago, transaccion_id)
+             VALUES (?, ?, ?, 1, date('now','localtime'), ?)`,
+            [pago_fijo_id, mes, anio, transaccion_id]
+          );
+        }
+      });
+
+      // El historial y el resumen siempre miran el mes actual (misma convención que
+      // agregarTransaccion); el calendario, el mes sobre el que se actuó.
+      const now = new Date();
+      await Promise.all([
+        get().cargarPagosFijos(),
+        get().cargarCuentas(),
+        get().cargarTransacciones(now.getMonth() + 1, now.getFullYear()),
+        get().cargarResumenMes(now.getMonth() + 1, now.getFullYear()),
+        get().cargarEventosCalendario(mes, anio),
+      ]);
     } catch (e) {
+      console.error('marcarPagoFijoComoPagado', e);
       set({ error: 'Error al marcar pago como pagado' });
     }
   },
@@ -433,6 +590,43 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().cargarGastosPlaneados();
     } catch (e) {
       set({ error: 'Error al crear gasto planeado' });
+    }
+  },
+
+  abonarGastoPlaneado: async (gasto_id, monto) => {
+    try {
+      const db = await getDatabase();
+
+      const gasto = await db.getFirstAsync<GastoPlaneado>(
+        `SELECT * FROM gastos_planeados WHERE id = ?`, [gasto_id]
+      );
+      if (!gasto) {
+        set({ error: 'El gasto planeado ya no existe' });
+        return;
+      }
+
+      // Tarjeta 4 — excepción deliberada: ahorrar NO genera transacción. El dinero
+      // no sale del patrimonio del usuario, sólo se aparta. Registrarlo como egreso
+      // haría que el balance bajara por ahorrar, lo contrario de lo que buscamos.
+      // Se acota al objetivo para que porcentaje_avance nunca pase de 100 y la
+      // barra de progreso no se dibuje con un width mayor al 100%.
+      const nuevoAhorro = Math.min(
+        Math.round((gasto.monto_ahorrado + monto) * 100) / 100,
+        gasto.monto_objetivo
+      );
+      const completado = nuevoAhorro >= gasto.monto_objetivo ? 1 : 0;
+
+      await db.runAsync(
+        `UPDATE gastos_planeados
+            SET monto_ahorrado = ?, completado = ?, updated_at = datetime('now')
+          WHERE id = ?`,
+        [nuevoAhorro, completado, gasto_id]
+      );
+
+      await get().cargarGastosPlaneados();
+    } catch (e) {
+      console.error('abonarGastoPlaneado', e);
+      set({ error: 'Error al registrar el ahorro' });
     }
   },
 
@@ -505,9 +699,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       `, [mes, anio]);
 
       for (const p of pagos) {
-        const dia = String(p.dia_del_mes).padStart(2, '0');
+        // Tarjeta 4: el día se acota al último día real del mes. Un pago fijo
+        // domiciliado el 31 generaba antes '2026-02-31', una fecha inexistente
+        // que el calendario simplemente no podía pintar.
         eventos.push({
-          fecha: `${anio}-${mesStr}-${dia}`,
+          fecha: fechaDelPagoFijo(p.dia_del_mes, mes, anio),
           tipo: 'pago_fijo',
           nombre: p.nombre,
           monto: p.monto,
@@ -555,6 +751,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       set({ eventosCalendario: eventos });
     } catch (e) {
+      // Tarjeta 4: sin esto la excepción original se perdía y no había forma
+      // de diagnosticar el fallo en la consola de Expo.
+      console.error('cargarEventosCalendario', e);
       set({ error: 'Error al cargar eventos del calendario' });
     }
   },
